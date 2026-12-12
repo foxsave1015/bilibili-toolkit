@@ -2,6 +2,34 @@
 
 Notable changes to this bundle. Dates are ISO 8601.
 
+## [1.4.0] - 2026-12-12
+
+### Added
+- **`bili-login` skill**: obtain cookies through the platform's own scan-login flow (print a QR payload,
+  poll for confirmation) instead of pasting a live session into a shell or a chat; `status` verifies a stored
+  cookie file against `x/web-interface/nav`; `logout` ends the server-side session.
+- `docs/api-notes-login.md` (522 lines): the QR endpoints, every documented poll status code with line-level
+  provenance, the `Set-Cookie` delivery contract, the renewal chain, and 14 items listed as unknown.
+- 26 offline tests for the login client.
+
+### Behaviour worth knowing before you rely on it
+- **Credentials are read from `Set-Cookie` headers, not the JSON body.** The poll returns a body that looks
+  like success on an unscanned code (`data.code 86101` with envelope `code 0`): a client that checks only the
+  envelope reports a login that never happened. The two-layer parse is asserted.
+- A confirmed scan that carries no `SESSDATA`/`bili_jct`/`DedeUserID` exits 6 and saves nothing.
+- An expired QR code is **not** silently re-issued; a new login surface is a human decision.
+- A store that fails verification is deleted rather than left behind, because a dead cookie file looks like a
+  working session to every other skill.
+- An existing store is never overwritten, and that refusal issues no request at all.
+- Cookie values, the success `data.url` (which carries them as query parameters) and the refresh token are
+  scrubbed from all output including error text; the store itself is written owner-only where the OS honours
+  it, with an explicit warning on Windows where it does not.
+
+### Not implemented
+The documented cookie-renewal chain (`cookie/info` → RSA-OAEP `CorrespondPath` → `cookie/refresh` →
+`confirm/refresh`). The refresh token is stored so it can be built against fixtures later; ordering the old
+and new tokens wrong invalidates a live session, which is not a thing to guess at.
+
 ## [1.3.0] - 2026-12-12
 
 ### Added

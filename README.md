@@ -24,7 +24,7 @@ rest.
 | `bili-read` | video metadata and stats, part list, subtitle availability, danmaku timing distribution and repeated lines, hot comments, keyword search, an uploader's video list, and transcripts when a cookie is supplied |
 | `bili-post` | compose one comment, show it to you, and only send it with `--yes`; then re-read the thread to check the comment actually landed |
 | `bili-write` | comment, reply in a thread, like a video or a comment, coin, add/remove from a favourites folder, publish a text dynamic, send a private message, change the profile signature — every one dry-runs until you pass `--yes` |
-
+| `bili-login` | get cookies the documented way — print a QR code, the user scans it with the app, cookies are written to a file that is never echoed; check whether a stored session still authenticates; end a session |
 ## Requirements
 
 Python 3.12 or newer, standard library only. No `requests`, no `httpx`, nothing to install.
@@ -129,11 +129,12 @@ URLs contain a signed `auth_key`.
 
 ## Tests
 
-169 offline tests across two suites, no network and no account required.
+195 offline tests across three suites, no network and no account required.
 
 ```sh
 python -B tests/bili_offline_test.py      # 129 tests: reading, signing, classification, cookie safety
 python -B tests/bili_write_offline_test.py  # 40 tests: refusals, pacing, redaction, read-back
+python -B tests/bili_login_offline_test.py  # 26 tests: header capture, two-layer status, no credential in output
 python tests/bundle_check.py .
 ```
 

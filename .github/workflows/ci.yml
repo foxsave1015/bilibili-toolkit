@@ -59,6 +59,7 @@ jobs:
           python -B tests/bili_offline_test.py
           python -B tests/bili_write_offline_test.py
           python -B tests/bili_login_offline_test.py
+          python -B tests/bili_live_offline_test.py
           # login is tested against an injected transport: an unrouted URL raises. The real scan-login
           # handshake has never been performed from this repository - there is no account here.
           # The write suite drives an injected opener that raises on any unrouted request. It proves

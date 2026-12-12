@@ -24,6 +24,7 @@ rest.
 | `bili-read` | video metadata and stats, part list, subtitle availability, danmaku timing distribution and repeated lines, hot comments, keyword search, an uploader's video list, and transcripts when a cookie is supplied |
 | `bili-post` | compose one comment, show it to you, and only send it with `--yes`; then re-read the thread to check the comment actually landed |
 | `bili-write` | comment, reply in a thread, like a video or a comment, coin, add/remove from a favourites folder, publish a text dynamic, send a private message, change the profile signature — every one dry-runs until you pass `--yes` |
+| `bili-live` | resolve a room id (the short/long distinction the API itself gets wrong), read the room card and the recent danmaku the HTTP endpoint serves, join the room's WebSocket feed and print packets, check which colours you may use, and send one danmaku with `--yes` |
 | `bili-login` | get cookies the documented way — print a QR code, the user scans it with the app, cookies are written to a file that is never echoed; check whether a stored session still authenticates; end a session |
 ## Requirements
 
@@ -129,12 +130,16 @@ URLs contain a signed `auth_key`.
 
 ## Tests
 
-195 offline tests across three suites, no network and no account required.
+250 offline tests across five suites, no network and no account required.
 
 ```sh
 python -B tests/bili_offline_test.py      # 129 tests: reading, signing, classification, cookie safety
 python -B tests/bili_write_offline_test.py  # 40 tests: refusals, pacing, redaction, read-back
 python -B tests/bili_login_offline_test.py  # 26 tests: header capture, two-layer status, no credential in output
+python -B tests/bili_live_offline_test.py   # 25 tests: 16-byte framing, zlib, id kinds, auth timing
+python -B tests/bili_post_offline_test.py   # 30 tests: the poster, its dry-run default and read-back
+python -B tests/bili_live_offline_test.py   # 25 tests: 16-byte framing, zlib, id kinds, auth timing
+python -B scripts/count-checks.py     # measures the totals above; README must match
 python tests/bundle_check.py .
 ```
 

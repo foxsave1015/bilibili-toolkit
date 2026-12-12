@@ -123,22 +123,31 @@ def scrub(body: dict) -> dict:
 
 
 class Gate:
-    """One shared pacing gate: per-operation minimum spacing plus a host token bucket."""
+    """One shared pacing gate: per-operation minimum spacing plus a host token bucket.
 
-    def __init__(self, sleeper=time.sleep, override: float | None = None) -> None:
+    The clock is injectable. Without that, every timing assertion in the suite is at the mercy of the
+    monotonic clock's resolution: the gate asks for `floor - gap`, so with a nonzero gap the requested sleep
+    is always slightly below the floor, and `sleep >= 20` becomes a coin flip that passed on one machine and
+    failed on another.
+    """
+
+    def __init__(self, sleeper=time.sleep, override: float | None = None, clock=time.monotonic) -> None:
         self.sleeper = sleeper
         self.override = override
+        self.clock = clock
         self.last: dict[str, float] = {}
         self.host_last: dict[str, float] = {}
 
     def wait(self, operation: str, host: str) -> float:
         floor = self.override if self.override is not None else MIN_INTERVALS.get(operation, 2.0)
-        now = time.monotonic()
+        now = self.clock()
         gap = now - max(self.last.get(operation, 0.0), self.host_last.get(host, 0.0))
         delay = max(0.0, floor - gap)
         if delay:
             self.sleeper(delay)
-        stamp = time.monotonic()
+        # Record the slot we reserved, not the instant we woke up: using the wake time lets a slightly short
+        # sleep silently shift the next interval instead of enforcing the documented floor.
+        stamp = now + delay
         self.last[operation] = stamp
         self.host_last[host] = stamp
         return delay
@@ -433,7 +442,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list, opener=None, sleeper=None) -> int:
+def main(argv: list, opener=None, sleeper=None, clock=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
@@ -452,7 +461,7 @@ def main(argv: list, opener=None, sleeper=None) -> int:
         cookie = load_cookie(args.cookie_file) if args.cookie_file else {}
         if not args.yes and not cookie:
             print("(dry run: no cookie supplied; a real send would need SESSDATA and bili_jct)")
-        gate = Gate(sleeper=sleeper or time.sleep, override=args.min_interval)
+        gate = Gate(sleeper=sleeper or time.sleep, override=args.min_interval, clock=clock or time.monotonic)
         client = Client(cookie, gate, opener=opener)
         client.last_payload = None
         return handler(client, cookie, args, bool(args.yes))

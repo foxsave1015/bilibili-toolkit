@@ -2,6 +2,43 @@
 
 Notable changes to this bundle. Dates are ISO 8601.
 
+## [1.5.0] - 2026-12-12
+
+### Added
+- **`bili-live` skill**: resolve a room through `room_init`, read the room card, the recent danmaku
+  (`gethistory`), the per-account danmaku colour/mode config, join the room's WebSocket feed (auth packet
+  inside the documented 5 s window, 30 s heartbeats, 16-byte framing with zlib protover 2) and print bounded
+  packets; `send` posts one danmaku, dry-run by default.
+- `docs/api-notes-live.md` (591 lines): 19 mirrored live docs cross-verified by SHA-256 against a second
+  mirror, every endpoint/opcode/error code with file+line provenance, an explicit table of the short-id vs
+  real-id inconsistency across endpoints, and an Unknowns list of everything the archive does not answer.
+- A minimal RFC6455 client (`ssl` + `socket`, no dependency) so the WebSocket path keeps the bundle's
+  standard-library-only promise. `wss://` is required: the room token must not travel over plaintext.
+- 25 offline tests for the live client, and `scripts/count-checks.py`, which measures the suite totals and
+  fails if README quotes anything else.
+
+### Fixed while testing (all product bugs, found by the suite rather than by reading)
+- The frame header was packed as `>IHII` — **14 bytes**, not the documented 16. Every packet would have been
+  a corrupt stream against a real server, which typically surfaces as a silent disconnect. The size is now
+  asserted at import.
+- `--cookie-file` had to precede the subcommand, so the natural invocation (`send 76 --text x --cookie-file f`)
+  failed with "unrecognized arguments". Shared options are now attached to each subcommand as well.
+- A dry run of `send` still resolved the room over the network before checking `--yes`, breaking the contract
+  that a dry run touches nothing.
+- The WBI mixin key table was retyped from memory and was wrong (65 entries, several positions off). The
+  suite now asserts it is byte-identical to the provenanced table in `bili.py`, so it cannot be retyped again.
+
+### Corrected: the totals this repository had been quoting were wrong
+`scripts/count-checks.py` found a suite that had never been counted: `bili_post_offline_test.py` (30 tests).
+Every figure published here before it - 129, 169, 195, 220 - was understated. The measured truth is
+**250 tests across five suites**, and CI now runs the measurement so the document cannot drift again.
+
+### Deliberately not supported
+- **protover 3 (brotli)**: `brotli` is not in the standard library. The client requests protover 2 and refuses
+  a brotli frame by name rather than mangling it.
+- No danmaku rate loops, no auto-retry on `10031`, and no claimed read-back after sending: the archive offers
+  no reliable way to see your own danmaku, so the tool says "sent, unverified" instead of inventing proof.
+
 ## [1.4.0] - 2026-12-12
 
 ### Added

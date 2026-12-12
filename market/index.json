@@ -1,0 +1,87 @@
+{
+  "format": 1,
+  "title": {
+    "en": "foxsave1015 / DSH bundles",
+    "zh": "foxsave1015 · DSH 插件索引"
+  },
+  "description": {
+    "en": "Experimental DSH bundles for QQ and Bilibili. Each package ships its own disclaimer; read it before installing.",
+    "zh": "实验性 DSH 组合包(QQ 接入与 B 站工具)。每个包自带免责声明,安装前先读。"
+  },
+  "metadata": {
+    "categories": {
+      "media": {
+        "title": {
+          "en": "Media platforms",
+          "zh": "媒体平台"
+        }
+      }
+    },
+    "labels": {
+      "experimental": {
+        "title": {
+          "en": "Experimental",
+          "zh": "实验性"
+        }
+      },
+      "account-risk": {
+        "title": {
+          "en": "May put an account at risk",
+          "zh": "可能危及账号"
+        }
+      }
+    },
+    "sortKeys": {
+      "github_stars": {
+        "title": {
+          "en": "GitHub stars",
+          "zh": "GitHub star 数"
+        },
+        "order": "desc"
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "dsh-bilibili-toolkit",
+      "title": {
+        "en": "Bilibili Toolkit",
+        "zh": "B 站工具包"
+      },
+      "description": {
+        "en": "Bounded Bilibili reads plus explicit-approval writes (comment, like, coin, favorite). Third-party endpoints, real account risk: read DISCLAIMER.md.",
+        "zh": "有界 B 站读取 + 需显式确认的写操作(评论、点赞、投币、收藏)。第三方接口,有真实账号风险,见 DISCLAIMER.md。"
+      },
+      "icon": "icons/dsh-bilibili-toolkit.svg",
+      "author": "foxsave1015",
+      "homepage": "https://github.com/foxsave1015/bilibili-toolkit#readme",
+      "repository": {
+        "url": "https://github.com/foxsave1015/bilibili-toolkit"
+      },
+      "metadata": {
+        "category": "media",
+        "labels": [
+          "experimental",
+          "account-risk"
+        ],
+        "sortKeys": {
+          "github_stars": 1
+        }
+      },
+      "versions": [
+        {
+          "version": "1.2.0",
+          "publishTimestamp": 1797071287,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/foxsave1015/bilibili-toolkit",
+            "commit": "d66e9000d722d04dbc92535ec1fc5e8fb9e4d7ed"
+          },
+          "engines": {
+            "dsh": ">=0.2.0-rc.2"
+          }
+        }
+      ]
+    }
+  ]
+}

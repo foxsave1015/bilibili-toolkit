@@ -1,8 +1,7 @@
 {
-  "name": "@local/dsh-bilibili-toolkit",
+  "name": "dsh-bilibili-toolkit",
   "version": "1.2.0",
-  "private": true,
-  "description": "Bilibili skills for agent sessions: read-only video, danmaku, comment and search access, plus an explicit-approval comment poster.",
+  "description": "Bilibili toolkit for DSH agent sessions: bounded reads (video, danmaku, comments, search, transcripts) plus explicit-approval writes. Experimental; see DISCLAIMER.md.",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -18,9 +17,31 @@
     "assets/bili-read/scripts/bili.py",
     "assets/bili-post/SKILL.md",
     "assets/bili-post/scripts/bili_post.py",
-    "icon.svg"
+    "icon.svg",
+    "DISCLAIMER.md",
+    "CHANGELOG.md"
   ],
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" }
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "author": "foxsave1015",
+  "license": "MIT",
+  "homepage": "https://github.com/foxsave1015/bilibili-toolkit#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/foxsave1015/bilibili-toolkit.git"
+  },
+  "keywords": [
+    "bilibili",
+    "dsh",
+    "dsh-bundle",
+    "agent-skill",
+    "bili"
+  ],
+  "engines": {
+    "dsh": ">=0.2.0-rc.2",
+    "node": ">=18"
   }
 }

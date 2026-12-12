@@ -23,10 +23,44 @@ rest.
 |---|---|
 | `bili-read` | video metadata and stats, part list, subtitle availability, danmaku timing distribution and repeated lines, hot comments, keyword search, an uploader's video list, and transcripts when a cookie is supplied |
 | `bili-post` | compose one comment, show it to you, and only send it with `--yes`; then re-read the thread to check the comment actually landed |
+| `bili-write` | comment, reply in a thread, like a video or a comment, coin, add/remove from a favourites folder, publish a text dynamic, send a private message, change the profile signature — every one dry-runs until you pass `--yes` |
 
 ## Requirements
 
 Python 3.12 or newer, standard library only. No `requests`, no `httpx`, nothing to install.
+
+## Installing it in DeepSeek Harness
+
+Three routes, all of which end in the same bundle:
+
+```sh
+# 1. from npm, once published
+dsh plugin --profile <name> add dsh-bilibili-toolkit
+
+# 2. straight from the repository
+dsh plugin --profile <name> add github:foxsave1015/bilibili-toolkit
+
+# 3. a local checkout
+dsh plugin --profile <name> add link:/path/to/bilibili-toolkit
+```
+
+`dsh plugin` forwards its arguments to pnpm inside the profile directory, so anything pnpm accepts as a spec
+works. After installing, restart Harness so the profile reloads.
+
+### From the plugin market (browse and install)
+
+Enable **自定义插件索引 / Custom plugin indexes** under 插件 → 实验性插件, open the **发现 (Discover)** tab,
+**添加索引源 (Add index source)**, and paste:
+
+```text
+https://foxsave1015.github.io/bilibili-toolkit/market/index.json
+```
+
+The index entry installs from a pinned Git commit, so it points at an exact tree rather than "latest". CI
+runs `scripts/market-check.mjs`, which parses the index with the official DSH parser, rejects five malformed
+documents as controls, **fetches the pinned commit and compares its `package.json` against the index entry** —
+the first version of this file shipped an entry naming `dsh-bilibili-toolkit` while pointing at a commit whose
+manifest still said `@local/dsh-bilibili-toolkit` and `private: true`, which would have failed every install.
 
 ## Usage
 
@@ -40,6 +74,11 @@ python assets/bili-read/scripts/bili.py subtitles --bvid BV1GJ411x7h7 --cookie-f
 
 python assets/bili-post/scripts/bili_post.py --bvid BV1GJ411x7h7 --message "text"   # dry run
 python assets/bili-post/scripts/bili_post.py --bvid BV1GJ411x7h7 --message "text" --yes --cookie-file <path>
+
+# writes as yourself (all dry-run until --yes)
+python assets/bili-write/scripts/bili_write.py like  --bvid BV1GJ411x7h7
+python assets/bili-write/scripts/bili_write.py coin  --bvid BV1GJ411x7h7 --multiply 2
+python assets/bili-write/scripts/bili_write.py fav   --bvid BV1GJ411x7h7 --list-folders
 ```
 
 ## What was measured, not remembered

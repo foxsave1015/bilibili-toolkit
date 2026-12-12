@@ -1,0 +1,81 @@
+---
+name: bili-write
+description: Write to Bilibili with the user's own logged-in account — comment, reply in a thread, like a video or comment, coin, add/remove from a favourites folder, publish a text dynamic, send a private message, change the profile signature. Every operation dry-runs first and requires an explicit --yes. Use when the user asks to post or interact on Bilibili as themselves.
+---
+
+# Bilibili writes
+
+Eight interactions, all against the web endpoints, all **dry-run unless you pass `--yes`**.
+
+```sh
+python assets/bili-write/scripts/bili_write.py comment       --bvid BV1GJ411x7h7 --message "写得好"
+python assets/bili-write/scripts/bili_write.py reply         --bvid BV1GJ411x7h7 --rpid 123456 --message "同意"
+python assets/bili-write/scripts/bili_write.py like          --bvid BV1GJ411x7h7            # --undo to retract
+python assets/bili-write/scripts/bili_write.py like-comment  --bvid BV1GJ411x7h7 --rpid 123456
+python assets/bili-write/scripts/bili_write.py coin          --bvid BV1GJ411x7h7 --multiply 2 --like
+python assets/bili-write/scripts/bili_write.py fav           --bvid BV1GJ411x7h7 --list-folders
+python assets/bili-write/scripts/bili_write.py fav           --bvid BV1GJ411x7h7 --folder 12345678
+python assets/bili-write/scripts/bili_write.py dynamic       --message "今天跑了个新实验"
+python assets/bili-write/scripts/bili_write.py dm            --to 486906719 --message "hello"
+python assets/bili-write/scripts/bili_write.py sign          --text "新签名"
+```
+
+Add `--cookie-file <path>` to perform anything real. **Point at a file path; never paste a cookie into
+the conversation.** `SESSDATA`, `bili_jct` and `DedeUserID` are all required for various operations and
+the tool tells you which one is missing rather than printing what it found.
+
+## Before you run any of this
+
+- This automates interactions on a real account. That is outside what Bilibili's terms permit; expect
+  rate limits, captcha, or account restrictions. Use an account you can afford to lose. See
+  [DISCLAIMER.md](../../DISCLAIMER.md).
+- **Nothing here has been executed against the live site from this repository.** There is no account
+  in this environment. The endpoints, parameter names and error codes are transcribed from community
+  documentation (`docs/api-notes.md`, citing `pskdje/bilibili-API-collect@master`, a snapshot of the
+  upstream docs taken down in 2026-01). The offline suite proves the client *classifies and paces
+  correctly*; it does not prove the platform accepts the request.
+- If a call returns something unexpected, that is a documentation gap, not something to brute force.
+  Report the code; do not loop.
+
+## What the tool refuses to do
+
+| Situation | Behaviour |
+|---|---|
+| The platform asks for a captcha (`12015`, `need_captcha`) | Stops with exit 5 and says to finish it in a browser. It does not attempt to solve or bypass verification. |
+| Risk control (`-352`, `-412`, `-509`, `-799`) | Stops the whole run with exit 8. Retrying makes these worse. |
+| Pacing | A per-operation floor taken from the docs (comment 30 s, dynamic 20 s, like/coin/fav 3 s …) shared with a per-host bucket. `--min-interval` overrides it only if you insist. |
+| Read-back | After a write, the tool re-reads state (`archive/coins`, `fav/video/favoured`, the reply feed) and reports **exit 6** if the change is not visible. `code 0` is not treated as proof. |
+| Video like | Deliberately *not* verified: `archive/has/like` is documented as only reflecting a recent like, so it would be false assurance. The tool says so instead of pretending. |
+| Signature change | Reported as queued, because the docs state it enters a review queue rather than applying. |
+| Private messages | Refuses to message yourself locally. `msg[content]` is capped at 2000 bytes and checked before sending. |
+| Secrets | Request bodies are printed with `csrf`, `bili_jct`, `SESSDATA`, `access_key`, `msg_key` and `w_rid` replaced by `<redacted>`. Cookie values are never echoed, including in errors. |
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | success, or a completed dry run |
+| 2 | usage or configuration error; nothing was sent |
+| 3 | transport failure or a non-JSON response |
+| 4 | cookie rejected, or a required cookie field is missing |
+| 5 | captcha required — use a browser |
+| 6 | accepted but not visible on read-back (Bilibili can hide fresh comments) |
+| 7 | unexpected internal error (`BILI_DEBUG=1` for a traceback) |
+| 8 | risk control; the run was aborted |
+| 10 | refused for a documented business reason (already coined, own video, too fast, csrf wrong) |
+
+## Known gaps, stated rather than papered over
+
+- `dm` is **not Wbi-signed** even though the source marks the endpoint as Wbi-authenticated while also
+  calling `w_rid`/`wts` non-essential — the documentation contradicts itself. Treat a `code 0` there as
+  unverified.
+- Nickname, sex, birthday and avatar have **no documented write endpoint** at all (checked across all
+  195 doc files in the mirror). This tool does not guess one; `sign` is the only profile field it can
+  change.
+- Video upload (`bili_write.py upload`) is **not implemented**. The documented chain
+  (preupload → chunked PUT → finalize → submit → async review) needs four different auth contexts, a
+  text-framed `MULTIPART_PUT_SUCCESS`, and cannot be rolled back once a blob is uploaded — each failed
+  attempt can leave orphaned state on the platform. That is the one operation in this area where
+  "we could, but did not" is the honest answer.
+- There is no `x/v2/reply/unaction` and no `archive/like/cancel`: retraction is a flag on the same
+  endpoint (`action=0`, `like=2`). Anyone "fixing" this by adding those paths is reintroducing a bug.

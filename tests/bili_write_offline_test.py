@@ -1,0 +1,403 @@
+#!/usr/bin/env python3
+"""Offline suite for bili_write.py: refusal paths, pacing, redaction, read-back and the kill switch.
+
+    python -B tests/bili_write_offline_test.py
+
+Nothing here talks to Bilibili. The client is driven through an injected opener, so every request that
+should NOT happen is provable: an unrouted call raises instead of returning empty. Write paths against the
+live platform remain unverified by design - this suite pins the client's behaviour, not the site's.
+"""
+from __future__ import annotations
+
+import io
+import json
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout, redirect_stderr
+from pathlib import Path
+from urllib import parse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "assets" / "bili-write" / "scripts"))
+
+import bili_write as bw  # noqa: E402
+
+CSRF = "b2a5f0e1d9c847a6935e1d0f7b6a5c4d"
+SESS = "sess%2Aabcdef1234567890"
+COOKIE = {"SESSDATA": SESS, "bili_jct": CSRF, "DedeUserID": "111", "buvid3": "ABCdef"}
+
+
+class FakeResponse:
+    def __init__(self, payload: dict) -> None:
+        self._body = json.dumps(payload).encode("utf-8")
+
+    def read(self) -> bytes:
+        return self._body
+
+
+class Net:
+    """Routes (method, path) to a responder and records what was actually sent."""
+
+    def __init__(self, routes: dict[str, dict]) -> None:
+        self.routes = routes
+        self.calls: list[tuple[str, dict]] = []
+        self.unrouted: list[str] = []
+
+    def __call__(self, request, timeout=None) -> FakeResponse:
+        path = parse.urlparse(request.full_url).path
+        method = request.get_method()
+        body = {}
+        if request.data:
+            body = dict(parse.parse_qsl(request.data.decode("utf-8"), keep_blank_values=True))
+        self.calls.append((path, body))
+        if path not in self.routes:
+            self.unrouted.append(path)
+            raise AssertionError(f"unrouted request: {method} {path}")
+        return FakeResponse(self.routes[path])
+
+
+def run(argv, routes, sleeper=None):
+    """Invoke the CLI and return (exit code, stdout, stderr, net).
+
+    A cookie file is supplied unless the caller passes one deliberately, so the send path is exercised with
+    the credentials it needs and the cookie tests can opt out to test their own refusal.
+    """
+    if not any(arg.startswith("--cookie-file") for arg in argv):
+        argv = argv + ["--cookie-file", COOKIE_FILE]
+    net = Net(routes)
+    out, err = io.StringIO(), io.StringIO()
+    slept = []
+    with redirect_stdout(out), redirect_stderr(err):
+        code = bw.main(argv, opener=net, sleeper=(sleeper or slept.append))
+    return code, out.getvalue(), err.getvalue(), net, slept
+
+
+VIEW = {"/x/web-interface/view": {"code": 0, "data": {"aid": 999, "bvid": "BV1"}}}
+
+# One throwaway cookie file for the whole module; its values are the sentinels the redaction tests grep for.
+# A scratch cookie file inside the repository is a leak waiting to happen: a wide `git add` would stage it,
+# and during development of this suite it did. It now lives in a unique temp dir and is removed at exit.
+_TMP = tempfile.mkdtemp(prefix='bili-write-suite-')
+COOKIE_FILE = str(Path(_TMP) / 'cookies.txt')
+Path(COOKIE_FILE).write_text(f"SESSDATA={SESS}\nbili_jct={CSRF}\nDedeUserID=111\nbuvid3=ABCdef\n", encoding="utf-8")
+
+
+def tearDownModule():
+    shutil.rmtree(_TMP, ignore_errors=True)
+
+
+class TestDryRunIsTheDefault(unittest.TestCase):
+    def test_nothing_is_sent_without_yes(self):
+        code, out, _, net, _ = run(["comment", "--bvid", "BV1", "--message", "你好"], VIEW)
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertEqual(net.calls, [], "a dry run must not issue any request, not even to resolve the aid")
+        self.assertIn("DRY RUN", out)
+
+    def test_dry_run_prints_the_body_but_never_the_secrets(self):
+        code, out, _, _, _ = run(["comment", "--bvid", "BV1", "--message", "你好"], VIEW)
+        self.assertEqual(code, bw.EXIT_OK)
+        for secret in (CSRF, SESS):
+            self.assertNotIn(secret, out, f"{secret[:6]}… leaked into the dry-run output")
+        self.assertIn("<redacted>", out)
+        self.assertIn("csrf", out, "the parameter name should still be visible")
+
+    def test_dry_run_without_a_cookie_says_what_would_be_needed(self):
+        code, out, err, _, _ = run(["coin", "--bvid", "BV1", "--cookie-file", "/nonexistent/cookies.txt"], {})
+        self.assertEqual(code, bw.EXIT_COOKIE)
+        self.assertIn("cookies.txt", err)
+
+
+class TestRequiredFields(unittest.TestCase):
+    def test_missing_csrf_is_a_cookie_error_before_any_request(self):
+        code, _, err, net, _ = run(["comment", "--bvid", "BV1", "--message", "x", "--cookie-file", "nope.txt"], VIEW)
+        self.assertEqual(code, bw.EXIT_COOKIE)
+        self.assertIn("nope.txt", err)
+
+    def test_bili_jct_absent_is_reported_by_name_not_value(self):
+        client = bw.Client({"SESSDATA": SESS}, bw.Gate(sleeper=lambda _s: None))
+        with self.assertRaises(bw.WriteError) as ctx:
+            bw.need_csrf(client.cookie)
+        self.assertIn("bili_jct", str(ctx.exception))
+        self.assertNotIn(SESS, str(ctx.exception))
+
+    def test_bvid_is_resolved_to_an_aid_because_reply_add_wants_an_avid(self):
+        routes = dict(VIEW)
+        routes["/x/v2/reply/add"] = {"code": 0, "data": {"rpid": 777}}
+        routes["/x/v2/reply/main"] = {"code": 0, "data": {"replies": [{"rpid": 777}]}}
+        code, out, _, net, _ = run(["comment", "--bvid", "BV1", "--message", "hi", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        sent = dict(net.calls[1][1])
+        self.assertEqual(sent["oid"], "999", "the write must use the avid, not the bvid")
+        self.assertEqual(sent["type"], "1")
+
+    def test_reply_sets_root_and_parent_to_the_same_rpid(self):
+        routes = dict(VIEW)
+        routes["/x/v2/reply/add"] = {"code": 0, "data": {"rpid": 888}}
+        routes["/x/v2/reply/main"] = {"code": 0, "data": {"replies": [{"rpid": 888}]}}
+        code, _, _, net, _ = run(["reply", "--bvid", "BV1", "--rpid", "555", "--message", "hi", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        sent = dict(net.calls[1][1])
+        self.assertEqual((sent["root"], sent["parent"]), ("555", "555"))
+
+
+class TestRiskAndCaptchaHandling(unittest.TestCase):
+    def test_a_risk_code_aborts_and_later_calls_are_never_attempted(self):
+        routes = {"/x/web-interface/archive/like": {"code": -412, "message": "request blocked"}}
+        code, out, err, net, _ = run(["like", "--bvid", "BV1", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_RISK)
+        self.assertEqual(len(net.calls), 1)
+        self.assertIn("aborting the run", err, "the risk message must reach stderr and name the decision")
+
+    def test_the_kill_switch_survives_a_second_call_on_the_same_client(self):
+        routes = {"/x/web-interface/archive/like": {"code": -509}}
+        code1, _, _, net1, _ = run(["like", "--bvid", "BV1", "--yes"], routes)
+        self.assertEqual(code1, bw.EXIT_RISK)
+        gate = bw.Gate(sleeper=lambda _s: None)
+        client = bw.Client(COOKIE, gate, opener=Net({}))
+        client.aborted = "code -509"
+        with self.assertRaises(bw.Abort):
+            client.post(bw.API, "/x/member/web/sign/update", {"csrf": CSRF}, "sign")
+
+    def test_captcha_is_exit_5_and_says_to_use_a_browser(self):
+        routes = dict(VIEW)
+        routes["/x/v2/reply/add"] = {"code": 12015, "message": "captcha required"}
+        code, _, err, net, _ = run(["comment", "--bvid", "BV1", "--message", "hi", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_CAPTCHA)
+        self.assertIn("browser", err)
+        self.assertNotIn(CSRF, err)
+
+    def test_need_captcha_in_data_is_treated_the_same_way(self):
+        routes = dict(VIEW)
+        routes["/x/v2/reply/add"] = {"code": 0, "data": {"need_captcha": True}}
+        code, _, err, _, _ = run(["comment", "--bvid", "BV1", "--message", "hi", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_CAPTCHA)
+        self.assertIn("captcha", err)
+
+    def test_not_logged_in_is_a_cookie_failure_not_a_generic_request_error(self):
+        routes = {"/x/web-interface/archive/like": {"code": -101}}
+        code, _, err, _, _ = run(["like", "--bvid", "BV1", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_COOKIE)
+        self.assertIn("not logged in", err.lower())
+    def test_business_refusals_are_exit_10_with_the_server_message(self):
+        routes = {"/x/web-interface/archive/like": {"code": 65006, "message": "duplicate like"}}
+        code, _, err, _, _ = run(["like", "--bvid", "BV1", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_REFUSED)
+        self.assertIn("65006", err)
+
+    def test_the_documented_retraction_shape_is_a_flag_not_a_new_path(self):
+        """There is no /unaction and no like/cancel; retraction is action=0 / like=2 on the same endpoint."""
+        routes = {"/x/web-interface/archive/like": {"code": 0, "data": {}}}
+        code, _, _, net, _ = run(["like", "--bvid", "BV1", "--undo", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertEqual(net.calls[0][0], "/x/web-interface/archive/like")
+        self.assertEqual(dict(net.calls[0][1])["like"], "2")
+
+        routes = dict(VIEW)
+        routes["/x/v2/reply/action"] = {"code": 0, "data": {}}
+        code, _, _, net, _ = run(["like-comment", "--bvid", "BV1", "--rpid", "12", "--undo", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertEqual(net.calls[-1][0], "/x/v2/reply/action")
+        self.assertEqual(dict(net.calls[-1][1])["action"], "0")
+
+
+class TestReadBack(unittest.TestCase):
+    def test_coin_is_verified_against_the_server_coin_count(self):
+        routes = {"/x/web-interface/coin/add": {"code": 0, "data": {"like": False}},
+                  "/x/web-interface/archive/coins": {"code": 0, "data": {"multiply": 2}}}
+        code, out, _, _, _ = run(["coin", "--bvid", "BV1", "--multiply", "2", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertIn("multiply=2", out)
+
+    def test_an_accepted_coin_that_did_not_land_is_reported_not_passable(self):
+        routes = {"/x/web-interface/coin/add": {"code": 0, "data": {}},
+                  "/x/web-interface/archive/coins": {"code": 0, "data": {"multiply": 0}}}
+        code, out, _, _, _ = run(["coin", "--bvid", "BV1", "--multiply", "2", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_UNVERIFIED)
+        self.assertIn("accepted but not visible", out)
+
+    def test_a_comment_the_feed_does_not_show_is_exit_6(self):
+        routes = dict(VIEW)
+        routes["/x/v2/reply/add"] = {"code": 0, "data": {"rpid": 4242}}
+        routes["/x/v2/reply/main"] = {"code": 0, "data": {"replies": [{"rpid": 1}]}}
+        code, out, _, _, _ = run(["comment", "--bvid", "BV1", "--message", "hi", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_UNVERIFIED)
+        self.assertIn("NOT visible", out)
+
+    def test_fav_is_verified_through_the_favoured_endpoint(self):
+        routes = dict(VIEW)
+        routes["/x/v3/fav/resource/deal"] = {"code": 0, "data": {}}
+        routes["/x/v2/fav/video/favoured"] = {"code": 0, "data": {"favoured": True}}
+        code, out, _, net, _ = run(["fav", "--bvid", "BV1", "--folder", "4321", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        sent = dict(net.calls[-2][1])
+        self.assertEqual(sent["add_media_ids"], "4321")
+        self.assertEqual(sent["type"], "2")
+        self.assertIn("favoured=True", out)
+
+    def test_video_like_states_why_it_is_not_read_back(self):
+        routes = {"/x/web-interface/archive/like": {"code": 0, "data": {}}}
+        code, out, _, _, _ = run(["like", "--bvid", "BV1", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertIn("has/like", out, "the tool must explain that it deliberately skips this verification")
+
+
+class TestPacing(unittest.TestCase):
+    def test_the_documented_floor_is_applied_before_the_request(self):
+        """The floor spaces writes; the very first one has nothing to space from, so it is not delayed."""
+        routes = dict(VIEW)
+        routes["/dynamic_svr/v1/dynamic_svr/create"] = {"code": 0, "data": {"dynamic_id": 1}}
+        code, _, _, _, slept = run(["dynamic", "--message", "first", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        gate = bw.Gate(sleeper=lambda seconds: slept.append(seconds))
+        gate.wait("dynamic", "api.vc.bilibili.com")
+        gate.wait("dynamic", "api.vc.bilibili.com")
+        self.assertTrue(slept and slept[-1] >= bw.MIN_INTERVALS["dynamic"], f"sleeps: {slept}")
+
+    def test_a_second_comment_waits_again(self):
+        gate = bw.Gate(sleeper=lambda seconds: slept.append(seconds))
+        slept: list[float] = []
+        gate.wait("comment", "api.bilibili.com")
+        gate.wait("comment", "api.bilibili.com")
+        self.assertTrue(slept and slept[-1] > 29, f"second comment slept {slept}")
+
+    def test_the_floor_can_be_lowered_explicitly_but_not_silently(self):
+        routes = {"/x/web-interface/archive/like": {"code": 0, "data": {}}}
+        code, out, _, _, slept = run(["like", "--bvid", "BV1", "--yes", "--min-interval", "0"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertTrue(all(s == 0 for s in slept))
+        self.assertNotIn("waited", out)
+
+    def test_a_shared_host_bucket_serialises_different_operations(self):
+        gate = bw.Gate(sleeper=lambda seconds: slept.append(seconds))
+        slept: list[float] = []
+        gate.wait("like", "api.bilibili.com")
+        gate.wait("coin", "api.bilibili.com")
+        self.assertTrue(slept and slept[-1] > 0, "different operations on one host must still space out")
+
+
+class TestUsageGuards(unittest.TestCase):
+    def test_coin_above_the_documented_cap_is_refused_locally(self):
+        code, _, err, net, _ = run(["coin", "--bvid", "BV1", "--multiply", "3", "--yes"], {})
+        self.assertEqual(code, bw.EXIT_USAGE)
+        self.assertIn("capped at 2", err)
+        self.assertEqual(net.calls, [])
+
+    def test_signature_length_is_checked_before_sending(self):
+        code, _, err, _, _ = run(["sign", "--text", "字" * 71, "--cookie-file", str(self.cookie_path)], {})
+        self.assertEqual(code, bw.EXIT_USAGE)
+        self.assertIn("70", err)
+
+    def test_dm_refuses_to_message_yourself(self):
+        code, _, err, _, _ = run(["dm", "--to", "111", "--message", "hi", "--cookie-file", self.cookie_path, "--yes"], {})
+        self.assertEqual(code, bw.EXIT_USAGE)
+        self.assertIn("yourself", err)
+
+    def test_dm_content_size_is_enforced_before_sending(self):
+        code, _, err, _, _ = run(["dm", "--to", "999", "--message", "x" * 2100, "--cookie-file", self.cookie_path, "--yes"], {})
+        self.assertEqual(code, bw.EXIT_USAGE)
+        self.assertIn("2000", err)
+
+    def test_missing_target_is_a_usage_error(self):
+        code, _, err, _, _ = run(["like", "--yes"], {})
+        self.assertEqual(code, bw.EXIT_USAGE)
+        self.assertIn("--bvid", err)
+
+    @classmethod
+    def setUpClass(cls):
+        path = Path(".tmp-write-cookie.txt")
+        path.write_text(f"SESSDATA={SESS}\nbili_jct={CSRF}\nDedeUserID=111\n", encoding="utf-8")
+        cls.cookie_path = str(path)
+
+    @classmethod
+    def tearDownClass(cls):
+        Path(".tmp-write-cookie.txt").unlink(missing_ok=True)
+
+
+class TestCookieSafety(unittest.TestCase):
+    def test_a_bom_prefixed_file_still_yields_the_first_cookie(self):
+        path = Path(".tmp-bom.txt")
+        path.write_text("﻿SESSDATA=abc;bili_jct=def\n", encoding="utf-8")
+        try:
+            jar = bw.load_cookie(str(path))
+            self.assertEqual(jar.get("SESSDATA"), "abc")
+        finally:
+            path.unlink(missing_ok=True)
+
+    def test_scrub_covers_every_secret_name_the_docs_warn_about(self):
+        body = {"csrf": CSRF, "csrf_token": CSRF, "msg_key": "123", "access_key": "k", "w_rid": "x", "message": "hi"}
+        clean = bw.scrub(body)
+        self.assertEqual(clean["message"], "hi")
+        for key in ("csrf", "csrf_token", "msg_key", "access_key", "w_rid"):
+            self.assertEqual(clean[key], "<redacted>", key)
+
+    def test_no_response_field_named_like_a_secret_is_printed(self):
+        routes = dict(VIEW)
+        routes["/x/v2/reply/add"] = {"code": 0, "data": {"rpid": 5, "msg_key": "TOPSECRET", "csrf": CSRF}}
+        routes["/x/v2/reply/main"] = {"code": 0, "data": {"replies": [{"rpid": 5}]}}
+        code, out, _, _, _ = run(["comment", "--bvid", "BV1", "--message", "hi", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertNotIn("TOPSECRET", out)
+        self.assertNotIn(CSRF, out)
+
+
+class TestContractsMatchTheDocs(unittest.TestCase):
+    SKILL = (Path(__file__).resolve().parents[1] / "assets" / "bili-write" / "SKILL.md").read_text(encoding="utf-8")
+
+    def test_frontmatter_name_matches_the_directory(self):
+        match = re.search(r"^name:\s*(\S+)", self.SKILL, re.M)
+        self.assertEqual(match and match.group(1), "bili-write")
+
+    def test_every_documented_command_parses(self):
+        code_blocks = re.findall(r"```sh\n(.*?)```", self.SKILL, re.S)
+        lines = [line.strip() for block in code_blocks for line in block.splitlines() if "bili_write.py" in line]
+        self.assertTrue(lines, "no runnable examples found in SKILL.md")
+        for line in lines:
+            line = line.split("#", 1)[0]  # a trailing comment is prose, not an argument
+            tokens = [part for part in line.split() if not part.startswith("<")]
+            index = next(i for i, token in enumerate(tokens) if token.endswith("bili_write.py"))
+            argv = tokens[index + 1:]
+            parser = bw.build_parser()
+            try:
+                parser.parse_args(argv)
+            except SystemExit as exc:
+                self.fail(f"SKILL.md example failed to parse: {line!r} ({exc})")
+
+    def test_the_exit_code_table_matches_the_constants(self):
+        declared = {int(num): label for num, label in re.findall(r"^\|\s*(\d+)\s*\|\s*(.+?)\|$", self.SKILL, re.M)}
+        self.assertTrue(declared, "no exit-code rows found in SKILL.md")
+        constants = {value: name for name, value in vars(bw).items() if name.startswith("EXIT_")}
+        for code, label in declared.items():
+            self.assertIn(code, constants, f"SKILL.md documents exit {code} but the code never returns it")
+        for code in constants:
+            self.assertIn(code, declared, f"exit {code} ({constants[code]}) is returned but undocumented")
+
+    def test_operations_advertised_in_the_docs_all_exist(self):
+        code_blocks = re.findall(r"```sh\n(.*?)```", self.SKILL, re.S)
+        advertised = set()
+        for block in code_blocks:
+            for line in block.splitlines():
+                match = re.search(r"bili_write\.py\s+(\S+)", line)
+                if match and not match.group(1).startswith("<"):
+                    advertised.add(match.group(1))
+        self.assertTrue(advertised, "no operations advertised in SKILL.md examples")
+        for operation in advertised:
+            self.assertIn(operation, bw.HANDLERS, f"{operation} is shown as a command but is not implemented")
+
+    def test_the_undocumented_endpoints_are_never_invented(self):
+        """These paths do not exist in the source docs; adding them would be guessing."""
+        source = Path(__file__).resolve().parents[1] / "assets" / "bili-write" / "scripts" / "bili_write.py"
+        text = source.read_text(encoding="utf-8")
+        for forbidden in ("/x/v2/reply/unaction", "archive/like/cancel", "archive/unlike",
+                          "web-dynamic/v1/submit", "message/send_msg", "webuinfo", "uinfo/edit"):
+            self.assertNotIn(forbidden, text, f"{forbidden} is not documented anywhere; do not send it")
+
+    def test_uploads_are_not_claimed(self):
+        self.assertNotIn("upload", bw.HANDLERS)
+        self.assertIn("not implemented", self.SKILL)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -2,6 +2,42 @@
 
 Notable changes to this bundle. Dates are ISO 8601.
 
+## [1.3.0] - 2026-12-12
+
+### Added
+- **`bili-write` skill**: comment, thread reply, video like, comment like, coin, favourites (add/remove and
+  folder listing), text dynamic, private message, profile signature. Every operation dry-runs; `--yes` is
+  required to send.
+- `docs/api-notes.md`: 564 lines of endpoint specifications transcribed from
+  `pskdje/bilibili-API-collect@master` (the upstream documentation repository was taken down in 2026-01),
+  each with its source file and section, plus 16 explicitly-listed unknowns.
+- 37 offline tests for the write client: unrouted-request detection, captcha handling, the risk-control kill
+  switch, per-operation pacing floors, credential redaction in both request bodies and response echoes, and
+  read-back verification of coin/fav/comment state.
+
+### Corrected against the documentation rather than memory
+- Retracting a comment like is `x/v2/reply/action` with `action=0`; `x/v2/reply/unaction` does not exist in
+  the source, nor does `archive/like/cancel` - video unlike is `like=2`.
+- `coin/add` takes `select_like`, not `select_part`, and does not accept a `cid`.
+- Private message sending is `web_im/v1/web_im/send_msg`; the `message/send_msg` path does not exist.
+- Dynamic publishing is `dynamic_svr/v1/dynamic_svr/create`; there is no `web-dynamic/v1/submit`.
+- **Only the signature has a documented profile write endpoint.** Nickname, sex, birthday and avatar have no
+  documented update endpoint anywhere in the 195 mirrored doc files, so nothing is guessed: the tool refuses
+  to invent a path.
+
+### Not implemented, on purpose
+- Video upload. The documented chain needs four auth contexts, a text-framed `MULTIPART_PUT_SUCCESS`, an
+  asynchronous review step, and cannot be rolled back - a failed attempt can leave orphaned blobs on the
+  platform. Marked out of scope rather than half-built.
+- `dm` is not Wbi-signed, because the source marks the endpoint as Wbi while also calling `w_rid`/`wts`
+  non-essential. Documented as a contradiction; a `code 0` there is reported as unverified.
+
+### Fixed on the way
+- A dry run was issuing a real request (the bvid→aid lookup) before checking `--yes`, breaking the stated
+  contract that a dry run sends nothing.
+- Credential requirements were enforced before the dry-run branch, so an operator could not preview a command
+  or learn which cookie field was missing without already having account material loaded.
+
 ## [1.2.0] - 2026-12-12
 
 ### Added

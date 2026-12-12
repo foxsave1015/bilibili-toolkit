@@ -11,3 +11,7 @@ dist/
 Thumbs.db
 .idea/
 .vscode/
+
+# scratch cookie/config files a suite or script may create in the working tree
+.tmp-*
+*.tmp-cookie.txt

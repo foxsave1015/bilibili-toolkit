@@ -65,6 +65,15 @@ RISK_POLL_CODES = {-101, -111, -352, -412}
 
 EXIT_OK, EXIT_USAGE, EXIT_REQUEST, EXIT_TIMEOUT, EXIT_RISK, EXIT_UNVERIFIED, EXIT_UNEXPECTED = 0, 2, 3, 4, 5, 6, 7
 
+# A redirected stdout is block-buffered, so the QR URL sat inside the process while the caller waited for
+# output that never came: the login helper looked hung and was unusable through a pipe. Line buffering fixes
+# every print at once, which is better than scattering flush=True and forgetting one.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):  # pragma: no cover - a stream without reconfigure
+        pass
+
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/124.0.0.0 Safari/537.36")
 

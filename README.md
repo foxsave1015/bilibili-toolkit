@@ -129,8 +129,11 @@ URLs contain a signed `auth_key`.
 
 ## Tests
 
+169 offline tests across two suites, no network and no account required.
+
 ```sh
-python -B tests/bili_offline_test.py   # 129 tests, ~0.2 s, no network
+python -B tests/bili_offline_test.py      # 129 tests: reading, signing, classification, cookie safety
+python -B tests/bili_write_offline_test.py  # 40 tests: refusals, pacing, redaction, read-back
 python tests/bundle_check.py .
 ```
 

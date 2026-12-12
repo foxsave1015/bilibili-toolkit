@@ -11,9 +11,22 @@ Notable changes to this bundle. Dates are ISO 8601.
 - `docs/api-notes.md`: 564 lines of endpoint specifications transcribed from
   `pskdje/bilibili-API-collect@master` (the upstream documentation repository was taken down in 2026-01),
   each with its source file and section, plus 16 explicitly-listed unknowns.
-- 37 offline tests for the write client: unrouted-request detection, captcha handling, the risk-control kill
+- 40 offline tests for the write client (the suite gained three after the first cut): unrouted-request detection, captcha handling, the risk-control kill
   switch, per-operation pacing floors, credential redaction in both request bodies and response echoes, and
   read-back verification of coin/fav/comment state.
+
+### Fixed
+- The write suite's timing assertions were **flaky by construction**: they compared a real
+  `time.monotonic()` measurement against the documented floor, and the gate asks for `floor - gap`, so any
+  nonzero gap made the requested sleep strictly smaller than the floor. It passed on one machine and failed
+  on another. `Gate` now takes an injectable clock and the tests drive it deterministically, including an
+  early-wake case that checks the deficit is absorbed rather than silently shortening the next interval.
+- The write suite was never in CI. The edit that claimed to add it printed a success message while matching
+  no anchor, so 40 tests existed that no job ran. The workflow now runs both suites, verified by re-reading
+  the file rather than trusting the edit.
+- A dry run no longer issues a network request (the bvid→aid lookup) before checking `--yes`.
+- The suite's cookie scratch file was being created inside the repository, where a wide `git add` staged it.
+  It now lives in a unique temp directory with module teardown.
 
 ### Corrected against the documentation rather than memory
 - Retracting a comment like is `x/v2/reply/action` with `action=0`; `x/v2/reply/unaction` does not exist in

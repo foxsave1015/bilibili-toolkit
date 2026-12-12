@@ -59,11 +59,13 @@ class Net:
         return FakeResponse(self.routes[path])
 
 
-def run(argv, routes, sleeper=None):
-    """Invoke the CLI and return (exit code, stdout, stderr, net).
+def run(argv, routes, sleeper=None, clock=None):
+    """Invoke the CLI and return (exit code, stdout, stderr, net, sleeps).
 
     A cookie file is supplied unless the caller passes one deliberately, so the send path is exercised with
-    the credentials it needs and the cookie tests can opt out to test their own refusal.
+    the credentials it needs and the cookie tests can opt out to test their own refusal. The clock is
+    injectable for the same reason the gate takes one: timing assertions against a real monotonic clock are
+    flaky by construction.
     """
     if not any(arg.startswith("--cookie-file") for arg in argv):
         argv = argv + ["--cookie-file", COOKIE_FILE]
@@ -71,7 +73,7 @@ def run(argv, routes, sleeper=None):
     out, err = io.StringIO(), io.StringIO()
     slept = []
     with redirect_stdout(out), redirect_stderr(err):
-        code = bw.main(argv, opener=net, sleeper=(sleeper or slept.append))
+        code = bw.main(argv, opener=net, sleeper=(sleeper or slept.append), clock=clock)
     return code, out.getvalue(), err.getvalue(), net, slept
 
 
@@ -245,37 +247,98 @@ class TestReadBack(unittest.TestCase):
 
 
 class TestPacing(unittest.TestCase):
-    def test_the_documented_floor_is_applied_before_the_request(self):
-        """The floor spaces writes; the very first one has nothing to space from, so it is not delayed."""
-        routes = dict(VIEW)
-        routes["/dynamic_svr/v1/dynamic_svr/create"] = {"code": 0, "data": {"dynamic_id": 1}}
-        code, _, _, _, slept = run(["dynamic", "--message", "first", "--yes"], routes)
-        self.assertEqual(code, bw.EXIT_OK)
-        gate = bw.Gate(sleeper=lambda seconds: slept.append(seconds))
-        gate.wait("dynamic", "api.vc.bilibili.com")
-        gate.wait("dynamic", "api.vc.bilibili.com")
-        self.assertTrue(slept and slept[-1] >= bw.MIN_INTERVALS["dynamic"], f"sleeps: {slept}")
+    """Timing, asserted against a fake clock.
 
-    def test_a_second_comment_waits_again(self):
-        gate = bw.Gate(sleeper=lambda seconds: slept.append(seconds))
+    The original version of these tests compared a real monotonic measurement to the documented floor and
+    failed as often as it passed: the gate asks for `floor - gap`, so any nonzero gap makes the requested
+    sleep strictly less than the floor. Asserting against an injected clock tests the rule, not the OS timer.
+    """
+
+    class Clock:
+        def __init__(self, start=1000.0):
+            self.now = start
+
+        def __call__(self):
+            return self.now
+
+        def advance(self, seconds):
+            self.now += seconds
+
+    def test_the_first_write_of_an_operation_has_nothing_to_space_from(self):
+        routes = {"/x/web-interface/archive/like": {"code": 0, "data": {}}}
+        code, _, _, _, slept = run(["like", "--bvid", "BV1", "--yes"], routes, clock=self.Clock(start=1000.0))
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertEqual(slept, [], "a lone write should not be delayed by a pacing floor")
+
+    def test_two_writes_apart_are_spaced_by_exactly_the_documented_floor(self):
+        clock = self.Clock(start=1000.0)
+        gate = bw.Gate(sleeper=lambda seconds: slept.append(seconds), clock=clock)
         slept: list[float] = []
         gate.wait("comment", "api.bilibili.com")
+        clock.advance(5.0)
         gate.wait("comment", "api.bilibili.com")
-        self.assertTrue(slept and slept[-1] > 29, f"second comment slept {slept}")
+        self.assertEqual(slept, [bw.MIN_INTERVALS["comment"] - 5.0])
+        self.assertGreater(slept[0], 0)
+
+    def test_a_write_that_is_already_far_enough_apart_does_not_wait(self):
+        clock = self.Clock(start=1000.0)
+        slept: list[float] = []
+        gate = bw.Gate(sleeper=lambda seconds: slept.append(seconds), clock=clock)
+        gate.wait("coin", "api.bilibili.com")
+        clock.advance(bw.MIN_INTERVALS["coin"] + 1.0)
+        gate.wait("coin", "api.bilibili.com")
+        self.assertEqual(slept, [])
 
     def test_the_floor_can_be_lowered_explicitly_but_not_silently(self):
         routes = {"/x/web-interface/archive/like": {"code": 0, "data": {}}}
-        code, out, _, _, slept = run(["like", "--bvid", "BV1", "--yes", "--min-interval", "0"], routes)
+        clock = self.Clock(start=1000.0)
+        code, out, _, _, slept = run(["like", "--bvid", "BV1", "--yes", "--min-interval", "0"], routes, clock=clock)
         self.assertEqual(code, bw.EXIT_OK)
-        self.assertTrue(all(s == 0 for s in slept))
+        self.assertEqual(slept, [])
         self.assertNotIn("waited", out)
 
-    def test_a_shared_host_bucket_serialises_different_operations(self):
-        gate = bw.Gate(sleeper=lambda seconds: slept.append(seconds))
+    def test_the_host_bucket_serialises_different_operations(self):
+        clock = self.Clock(start=1000.0)
         slept: list[float] = []
+        gate = bw.Gate(sleeper=lambda seconds: slept.append(seconds), clock=clock)
         gate.wait("like", "api.bilibili.com")
         gate.wait("coin", "api.bilibili.com")
-        self.assertTrue(slept and slept[-1] > 0, "different operations on one host must still space out")
+        self.assertEqual(slept, [bw.MIN_INTERVALS["coin"]])
+
+    def test_a_short_sleep_still_reserves_the_full_slot(self):
+        """If the OS wakes early, the next interval must absorb the deficit, not shrink.
+
+        The clock starts well above zero because a real monotonic clock always does: starting at 0 makes the
+        very first write look like an immediate repeat, which is not the behaviour under test.
+        """
+        clock = self.Clock(start=1000.0)
+        slept: list[float] = []
+
+        def impatient(seconds):
+            slept.append(seconds)
+            clock.advance(seconds - 0.25)  # the real world wakes up early
+
+        gate = bw.Gate(sleeper=impatient, clock=clock)
+        gate.wait("comment", "api.bilibili.com")   # nothing to space from: no sleep
+        gate.wait("comment", "api.bilibili.com")   # sleeps the floor, wakes 0.25 early
+        gate.wait("comment", "api.bilibili.com")   # must make up the deficit
+        self.assertEqual(len(slept), 2, f"expected two waits, got {slept}")
+        self.assertAlmostEqual(slept[0], 30.0, places=6)
+        self.assertAlmostEqual(slept[1], 30.25, places=6, msg=f"early wake not compensated: {slept}")
+
+    def test_a_spaced_write_announces_the_wait_it_performed(self):
+        """One client, two writes: the wait line has to reflect the real pacing, not a promise."""
+        clock = self.Clock(start=1000.0)
+        slept: list[float] = []
+        gate = bw.Gate(sleeper=slept.append, clock=clock)
+        client = bw.Client(COOKIE, gate, opener=Net({"/x/web-interface/archive/like": {"code": 0, "data": {}}}))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            client.post(bw.API, "/x/web-interface/archive/like", {"bvid": "BV1", "like": 1, "csrf": CSRF}, "like")
+            client.post(bw.API, "/x/web-interface/archive/like", {"bvid": "BV1", "like": 1, "csrf": CSRF}, "like")
+        text = out.getvalue()
+        self.assertEqual(slept, [bw.MIN_INTERVALS["like"]], f"only the second write should have waited: {slept}")
+        self.assertIn("waited 3.0s", text, text)
 
 
 class TestUsageGuards(unittest.TestCase):

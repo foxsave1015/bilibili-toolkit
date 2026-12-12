@@ -55,7 +55,12 @@ jobs:
       - name: Offline suite (injected network, 129 tests)
         shell: bash
         # The explicit path matters: unittest discover defaults to test*.py and would collect nothing here.
-        run: python -B tests/bili_offline_test.py
+        run: |
+          python -B tests/bili_offline_test.py
+          python -B tests/bili_write_offline_test.py
+          # The write suite drives an injected opener that raises on any unrouted request. It proves
+          # refusal handling, pacing, redaction and read-back. It does NOT prove the platform accepts
+          # a write: no live call has ever been made from this repository.
         # -B keeps the run from writing __pycache__ next to the tests; the suite also asserts the
         # shipped assets tree stays free of it, so a stray bytecode dir fails loudly instead of lying.
 

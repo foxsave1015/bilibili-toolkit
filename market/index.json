@@ -70,12 +70,12 @@
       },
       "versions": [
         {
-          "version": "1.4.0",
-          "publishTimestamp": 1797085272,
+          "version": "1.5.0",
+          "publishTimestamp": 1797091581,
           "source": {
             "type": "git",
             "url": "https://github.com/foxsave1015/bilibili-toolkit",
-            "commit": "d5e44bc76e902dfde46224a59c77d5107b62641e"
+            "commit": "611d0b370c9535bc9858a36b37dffff2fbce408b"
           },
           "engines": {
             "dsh": ">=0.2.0-rc.2"

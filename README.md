@@ -10,8 +10,12 @@ rest.
 
 [![CI](https://github.com/foxsave1015/bilibili-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/foxsave1015/bilibili-toolkit/actions/workflows/ci.yml)
 
-> Experimental tooling for studying public platform data. Read
-> [SECURITY.md](SECURITY.md) before posting anything with your own account.
+> **EXPERIMENTAL · RESEARCH AND PERSONAL USE ONLY · NOT FOR PRODUCTION**
+>
+> Automated access to Bilibili, and posting from a real account, sit outside what the platform
+> permits. The documentation this code learned the signing scheme from was itself taken down
+> after a legal letter. Read [DISCLAIMER.md](DISCLAIMER.md) and
+> [SECURITY.md](SECURITY.md) before you point an account at any endpoint here.
 
 ## Skills
 

@@ -20,10 +20,14 @@ next to a table of five:
 The sibling repositories count assertion calls in Node, which is a different unit; never add the two together
 without saying so.
 """
+import json
 import pathlib
 import re
 import subprocess
 import sys
+import time
+
+API_URL = "https://api.github.com"
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SUITES = ["bili_offline_test.py", "bili_post_offline_test.py", "bili_write_offline_test.py",
@@ -67,6 +71,67 @@ def ci_run_files():
         for match in re.finditer(r"tests/([A-Za-z0-9_\-]+\.py)", text):
             found.add(match.group(1))
     return found
+
+
+def check_description(total):
+    """The About text on GitHub is a claim, and no file-based counter can see it.
+
+    Adapted from the sibling repository's first run of the same idea, which failed on one CI job only: the
+    call was unauthenticated, six concurrent jobs from shared runner IPs hit the rate limit, and the script
+    reported "the description is missing" for what was actually a 403. So: use GITHUB_TOKEN when the
+    environment has one, back off on 403/429/5xx, and report the status code in the failure message.
+    """
+    import os
+    import urllib.error
+    import urllib.request
+
+    words = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+             "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
+    headers = {"accept": "application/vnd.github+json", "user-agent": "bilibili-toolkit",
+               "cache-control": "no-cache"}
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        headers["authorization"] = f"Bearer {token}"
+
+    description = None
+    status = 0
+    body = ""
+    for attempt in range(3):
+        try:
+            request = urllib.request.Request(f"{API_URL}/repos/foxsave1015/bilibili-toolkit?cb={int(time.time())}", headers=headers)
+            with urllib.request.urlopen(request, timeout=30) as response:
+                status = response.status
+                body = response.read().decode("utf-8", "replace")
+            description = json.loads(body).get("description") or ""
+            if status == 200 and description:
+                break
+        except urllib.error.HTTPError as error:
+            status = error.code
+            body = error.read().decode("utf-8", "replace")
+            description = None
+        except Exception as error:  # noqa: BLE001 - a transport problem is a finding, not a crash
+            status = 0
+            body = f"{type(error).__name__}: {error}"
+            description = None
+        if status in (403, 429, 500, 502, 503):
+            time.sleep(3 * (attempt + 1))
+
+    if not description:
+        return [f"--remote could not read the repository description (http {status}): {body[:160]}"]
+
+    problems = []
+    for match in re.finditer(r"(\d{2,4}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+offline\s+tests", description, re.I):
+        token_value = match.group(1)
+        value = int(token_value) if token_value.isdigit() else words.get(token_value.lower())
+        if value != total:
+            problems.append(f'the repository description claims "{match.group(0)}"; the suites measure {total}')
+    for match in re.finditer(r"(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+skills", description, re.I):
+        token_value = match.group(1)
+        value = int(token_value) if token_value.isdigit() else words.get(token_value.lower())
+        if value != len(measure_skills()):
+            problems.append(f'the repository description claims "{match.group(0)}"; the bundle ships {len(measure_skills())} skills')
+    print(f"remote: description claims checked against {total} tests and {len(measure_skills())} skills")
+    return problems
 
 
 def main():
@@ -141,6 +206,9 @@ def main():
             if value not in per_suite and value != total:
                 line = text[:match.start()].count("\n") + 1
                 problems.append(f"{workflow.name}:{line} bakes {value} tests into a step name; measured totals are {sorted(per_suite)} and {total}")
+
+    if "--remote" in sys.argv:
+        problems.extend(check_description(total))
 
     if problems:
         print("\nCOUNT CHECK FAILED")

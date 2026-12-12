@@ -59,6 +59,12 @@ jobs:
         # -B keeps the run from writing __pycache__ next to the tests; the suite also asserts the
         # shipped assets tree stays free of it, so a stray bytecode dir fails loudly instead of lying.
 
+      - name: Validate the DSH plugin index
+        run: |
+          npm install --no-save @deepseek-ai/dsh-plugin-market-index
+          node scripts/market-check.mjs
+        # The index is the install contract for market users: DSH rejects the whole file for one bad field.
+
       - name: Bundle structure check
         shell: bash
         run: python tests/bundle_check.py .

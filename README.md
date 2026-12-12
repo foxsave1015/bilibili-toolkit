@@ -1,7 +1,8 @@
 # Bilibili Toolkit
 
-A DeepSeek Harness bundle with two skills for reading Bilibili data with bounded output, and — only on an
-explicit confirmation — posting a comment with your own logged-in cookie.
+A DeepSeek Harness bundle with five skills: reading Bilibili data with bounded output, logging in by QR code,
+writing (comment, reply, like, coin, favourite, dynamic, danmaku) behind an explicit confirmation, and watching
+a live room. It posts nothing and sends nothing unless you pass `--yes`.
 
 It exists because the useful Bilibili endpoints are awkward from a script: comment feeds are signed, some
 signed endpoints work per-IP and some do not, danmaku are capped, and a rejected signature does not return

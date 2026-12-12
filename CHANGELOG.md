@@ -2,6 +2,28 @@
 
 Notable changes to this bundle. Dates are ISO 8601.
 
+## [1.5.1] - 2026-12-13
+
+### Fixed
+- The first line of the README said "a bundle with two skills" while the table on the same page listed five.
+  The sentence was true when it was written and nobody noticed it stop being true.
+- CI never ran `tests/bili_post_offline_test.py`. The step listed four files and counted 220 tests; the
+  README documented 250 across five. The suite existed, passed, and was simply not executed in the pipeline.
+- A CI step name hardcoded "129 tests". Numbers inside step names rot exactly like numbers in documents, and
+  nothing was watching either.
+
+### Added
+- `scripts/count-checks.py` now also verifies:
+  - skill counts written as words, in English ("five skills") and Chinese ("五个技能") - a digit-only scanner
+    cannot see the sentence that was wrong, which is precisely why it stayed wrong
+  - the README Skills table against the `assets/*/SKILL.md` directories actually on disk, in both directions
+  - that every `tests/*_test.py` on disk is run by some CI step, and that this script's own suite list matches
+    the disk
+  - numbers baked into CI step names
+- CI runs `count-checks.py`. It never did: this was the only one of the three repositories without an
+  enforced count, and correspondingly the only one whose documentation had drifted.
+- Negative control, run locally: restoring the phrase "two skills" fails the check at README:3 with exit 1.
+
 ## [1.5.0] - 2026-12-12
 
 ### Added

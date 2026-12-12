@@ -52,11 +52,14 @@ jobs:
           print(f'ast.parse: {len(files)} files ok')
           PY
 
-      - name: Offline suite (injected network, 129 tests)
+      - name: Offline suites (injected network)
         shell: bash
-        # The explicit path matters: unittest discover defaults to test*.py and would collect nothing here.
+        # The explicit paths matter: unittest discover defaults to test*.py and would collect nothing here.
+        # Every tests/*_test.py on disk must be listed - scripts/count-checks.py fails the build when one is
+        # missing, which is how bili_post_offline_test.py (30 tests) went unrun for several releases.
         run: |
           python -B tests/bili_offline_test.py
+          python -B tests/bili_post_offline_test.py
           python -B tests/bili_write_offline_test.py
           python -B tests/bili_login_offline_test.py
           python -B tests/bili_live_offline_test.py
@@ -73,6 +76,13 @@ jobs:
           npm install --no-save @deepseek-ai/dsh-plugin-market-index
           node scripts/market-check.mjs
         # The index is the install contract for market users: DSH rejects the whole file for one bad field.
+
+      - name: Check that documented totals match measured totals
+        shell: bash
+        run: python -B scripts/count-checks.py
+        # Runs last on purpose: when a suite is broken, the suite step should say so, not a mismatched number.
+        # It verifies test totals, the skill count in prose ("five skills", "五个技能"), the Skills table against
+        # assets/ on disk, and that CI itself runs every test file that exists.
 
       - name: Bundle structure check
         shell: bash

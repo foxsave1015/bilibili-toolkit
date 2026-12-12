@@ -23,8 +23,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-READ_SCRIPT = REPO_ROOT / "dsh-bilibili-toolkit" / "assets" / "bili-read" / "scripts" / "bili.py"
-POST_SCRIPT = REPO_ROOT / "dsh-bilibili-toolkit" / "assets" / "bili-post" / "scripts" / "bili_post.py"
+# This repository IS the bundle. It used to live at dsh-bilibili-toolkit/ inside a monorepo, so every
+# suite path resolves through one constant instead of repeating a directory that no longer exists.
+BUNDLE_DIR = REPO_ROOT
+READ_SCRIPT = BUNDLE_DIR / "assets" / "bili-read" / "scripts" / "bili.py"
+POST_SCRIPT = BUNDLE_DIR / "assets" / "bili-post" / "scripts" / "bili_post.py"
 
 IMG_KEY = "7cd084941338484aae6adab3744a86ef42b8635e"
 SUB_KEY = "4932caff0ff746eab6f01bf08b70ac45"

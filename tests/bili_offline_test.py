@@ -878,8 +878,8 @@ class TestCookieSafety(Harness):
     def test_the_sources_never_print_a_credential_expression(self):
         """A cheap guard for the rule the functional tests cannot cover: new code must not echo cookies."""
         banned = ('f"{k}={v}"', "cookie_header(", "SESSDATA=", "self.cookie", "self.headers")
-        for rel in ("dsh-bilibili-toolkit/assets/bili-read/scripts/bili.py",
-                    "dsh-bilibili-toolkit/assets/bili-post/scripts/bili_post.py"):
+        for rel in ("assets/bili-read/scripts/bili.py",
+                    "assets/bili-post/scripts/bili_post.py"):
             text = (bili_fake_net.REPO_ROOT / rel).read_text(encoding="utf-8")
             for line in text.splitlines():
                 if re.search(r"\b(print|log)\s*\(", line):
@@ -893,7 +893,7 @@ class TestCliContract(Harness):
     def test_every_documented_example_still_parses_or_runs(self):
         read_parser = bili.build_parser()
         for skill in ("bili-read", "bili-post"):
-            text = (bili_fake_net.REPO_ROOT / "dsh-bilibili-toolkit" / "assets" / skill / "SKILL.md")
+            text = (bili_fake_net.BUNDLE_DIR / "assets" / skill / "SKILL.md")
             blocks = re.findall(r"```sh\n(.*?)```", text.read_text(encoding="utf-8"), flags=re.S)
             lines = [entry.strip() for block in blocks for entry in block.splitlines() if entry.strip()]
             self.assertTrue(lines, f"{skill} has no runnable example")
@@ -919,7 +919,7 @@ class TestCliContract(Harness):
 
     def test_poster_examples_name_a_cookie_file_only_for_a_real_send(self):
         """The dry-run default is a safety property: a documented send must show where the cookie is."""
-        text = (bili_fake_net.REPO_ROOT / "dsh-bilibili-toolkit" / "assets" / "bili-post" / "SKILL.md")
+        text = (bili_fake_net.BUNDLE_DIR / "assets" / "bili-post" / "SKILL.md")
         blocks = re.findall(r"```sh\n(.*?)```", text.read_text(encoding="utf-8"), flags=re.S)
         lines = [entry.strip() for block in blocks for entry in block.splitlines() if entry.strip()]
         self.assertTrue(lines)
@@ -970,7 +970,7 @@ class TestCliContract(Harness):
         self.assertEqual((bili.EXIT_RISK, bili.EXIT_TRANSPORT, bili.EXIT_UNEXPECTED),
                          (EXIT_RISK, EXIT_TRANSPORT, EXIT_UNEXPECTED))
         docstring = bili.__doc__ or ""
-        table = (bili_fake_net.REPO_ROOT / "dsh-bilibili-toolkit" / "assets" / "bili-read" / "SKILL.md")
+        table = (bili_fake_net.BUNDLE_DIR / "assets" / "bili-read" / "SKILL.md")
         table = table.read_text(encoding="utf-8")
         for code in (0, EXIT_CONFIG, EXIT_API, EXIT_UNAVAILABLE, EXIT_RISK, EXIT_TRANSPORT,
                      EXIT_UNEXPECTED, 130):
@@ -982,12 +982,12 @@ class TestCliContract(Harness):
 class TestShippedFilesArePortable(unittest.TestCase):
     """This repository is published: no machine paths, no account names, no leftover placeholders."""
 
-    SHIPPED = ("dsh-bilibili-toolkit/assets/bili-read/scripts/bili.py",
-               "dsh-bilibili-toolkit/assets/bili-post/scripts/bili_post.py",
-               "dsh-bilibili-toolkit/assets/bili-read/SKILL.md",
-               "dsh-bilibili-toolkit/assets/bili-post/SKILL.md",
-               "dsh-bilibili-toolkit/README.md",
-               "dsh-bilibili-toolkit/index.js")
+    SHIPPED = ("assets/bili-read/scripts/bili.py",
+               "assets/bili-post/scripts/bili_post.py",
+               "assets/bili-read/SKILL.md",
+               "assets/bili-post/SKILL.md",
+               "README.md",
+               "index.js")
 
     def test_no_absolute_machine_paths(self):
         for rel in self.SHIPPED:
@@ -1007,7 +1007,7 @@ class TestShippedFilesArePortable(unittest.TestCase):
 
     def test_skill_frontmatter_matches_its_directory(self):
         for skill in ("bili-read", "bili-post"):
-            path = bili_fake_net.REPO_ROOT / "dsh-bilibili-toolkit" / "assets" / skill / "SKILL.md"
+            path = bili_fake_net.BUNDLE_DIR / "assets" / skill / "SKILL.md"
             match = re.search(r"^name:\s*(\S+)\s*$", path.read_text(encoding="utf-8"), flags=re.M)
             self.assertIsNotNone(match, f"{skill}/SKILL.md has no name field")
             self.assertEqual(match.group(1), skill)
@@ -1015,7 +1015,7 @@ class TestShippedFilesArePortable(unittest.TestCase):
     def test_running_the_suite_leaves_no_bytecode_in_the_bundle(self):
         """The scripts are imported from inside the package directory: nothing may be written there."""
         stray = sorted(entry.name for entry in
-                       (bili_fake_net.REPO_ROOT / "dsh-bilibili-toolkit").rglob("__pycache__"))
+                       (bili_fake_net.BUNDLE_DIR).rglob("__pycache__"))
         self.assertEqual(stray, [])
 
 

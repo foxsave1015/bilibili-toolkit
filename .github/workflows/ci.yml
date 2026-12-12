@@ -1,0 +1,89 @@
+name: CI
+
+# Everything here is offline. The suites drive the scripts through an injected fake network, so CI needs no
+# Bilibili account, no cookie and no outbound request. That is deliberate: the real endpoints rate-limit and
+# cool down an IP/fingerprint after a risk-control response, which makes a network-dependent suite both rude
+# and flaky.
+#
+# What CI does NOT run:
+#   bili.py subtitles --cookie-file ...     needs your own SESSDATA
+#   bili_post.py --yes                      would post a real comment with your account
+#   user-videos against the live endpoint   known high risk-control, never probed here
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.12', '3.13']
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Parse-check every Python file (writes no bytecode)
+        shell: bash
+        # Not py_compile or compileall: they drop __pycache__ inside the bundle, and the suite asserts that
+        # the shipped tree stays clean.
+        run: |
+          python <<'PY'
+          import ast, pathlib, sys
+          skip = {'.git', 'node_modules', 'dist'}
+          files = sorted(str(p) for p in pathlib.Path('.').rglob('*.py') if not skip & set(p.parts))
+          for f in files:
+              ast.parse(pathlib.Path(f).read_text(encoding='utf-8-sig'), filename=f)
+          print(f'ast.parse: {len(files)} files ok')
+          PY
+
+      - name: Offline suite (injected network, 129 tests)
+        shell: bash
+        # The explicit path matters: unittest discover defaults to test*.py and would collect nothing here.
+        run: python tests/bili_offline_test.py
+
+      - name: Bundle structure check
+        shell: bash
+        run: python tests/bundle_check.py .
+
+      - name: No credential or machine-path leakage in shipped files
+        shell: bash
+        run: |
+          python <<'PY'
+          import pathlib, re, sys
+          roots = ['assets', 'locale', 'index.js', 'package.json', 'README.md']
+          bad = []
+          patterns = [
+              (r'C:\\Users\\', 'windows home path'),
+              (r'/home/[a-z0-9_-]+', 'unix home path'),
+              (r'SESSDATA=[A-Za-z0-9]', 'a cookie value, not a name'),
+          ]
+          for root in roots:
+              p = pathlib.Path(root)
+              for f in ([p] if p.is_file() else p.rglob('*')):
+                  if not f.is_file():
+                      continue
+                  text = f.read_text(encoding='utf-8-sig', errors='ignore')
+                  for pattern, label in patterns:
+                      if re.search(pattern, text):
+                          bad.append(f'{f}: {label}')
+          if bad:
+              print('\n'.join(bad))
+              sys.exit(1)
+          print('no machine paths or cookie values found in shipped files')
+          PY

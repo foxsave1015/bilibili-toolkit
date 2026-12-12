@@ -1,0 +1,116 @@
+# Bilibili Toolkit
+
+A DeepSeek Harness bundle with two skills for reading Bilibili data with bounded output, and — only on an
+explicit confirmation — posting a comment with your own logged-in cookie.
+
+It exists because the useful Bilibili endpoints are awkward from a script: comment feeds are signed, some
+signed endpoints work per-IP and some do not, danmaku are capped, and a rejected signature does not return
+an error code. This toolkit encodes what was measured on a real network, and refuses to pretend about the
+rest.
+
+[![CI](https://github.com/foxsave1015/bilibili-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/foxsave1015/bilibili-toolkit/actions/workflows/ci.yml)
+
+> Experimental tooling for studying public platform data. Read
+> [SECURITY.md](SECURITY.md) before posting anything with your own account.
+
+## Skills
+
+| Skill | What it does |
+|---|---|
+| `bili-read` | video metadata and stats, part list, subtitle availability, danmaku timing distribution and repeated lines, hot comments, keyword search, an uploader's video list, and transcripts when a cookie is supplied |
+| `bili-post` | compose one comment, show it to you, and only send it with `--yes`; then re-read the thread to check the comment actually landed |
+
+## Requirements
+
+Python 3.12 or newer, standard library only. No `requests`, no `httpx`, nothing to install.
+
+## Usage
+
+```sh
+python assets/bili-read/scripts/bili.py view     --bvid BV1GJ411x7h7
+python assets/bili-read/scripts/bili.py danmaku  --bvid BV1GJ411x7h7 --top 10
+python assets/bili-read/scripts/bili.py comments --bvid BV1GJ411x7h7 --pages 2
+python assets/bili-read/scripts/bili.py search   --keyword "LLM agent" --format json
+python assets/bili-read/scripts/bili.py user-videos --mid 486906719    # known high risk-control
+python assets/bili-read/scripts/bili.py subtitles --bvid BV1GJ411x7h7 --cookie-file <path>
+
+python assets/bili-post/scripts/bili_post.py --bvid BV1GJ411x7h7 --message "text"   # dry run
+python assets/bili-post/scripts/bili_post.py --bvid BV1GJ411x7h7 --message "text" --yes --cookie-file <path>
+```
+
+## What was measured, not remembered
+
+These came from live probes on this network and are pinned by tests. Do not re-derive them:
+
+- Danmaku: `comment.bilibili.com/{cid}.xml`, anonymous, deflate-compressed, returns roughly **1200** items
+  out of a much larger real total. At or above that count the tool says so instead of presenting a sample as
+  the whole feed.
+- Comments: unsigned returns only about **3 hot comments** (`sort=0` and `pn=2` come back empty). With a WBI
+  signature it is 20 per page and pages continue. Nested replies (`x/v2/reply/reply`) read anonymously; one
+  thread with 2331 replies was measured.
+- The two signed comment feeds differ in availability **per source IP**: one returned `-403`, the other
+  `code 0`. The client therefore tries both rather than hardcoding one.
+- A rejected signature does **not** come back as an error code. It returns `code 0` plus `data.v_voucher`,
+  which looks like success with empty data. The tool classifies it as refusal, with its own exit code, and
+  does not retry unsigned.
+- Subtitle bodies require `SESSDATA`: anonymously, `player/wbi/v2` returns 0 subtitles and `view` leaves
+  every `subtitle_url` empty.
+- After a `-352`/`-412` the whole IP/fingerprint cools down, so the default inter-request sleep is `1.5 s`.
+  `user-videos` (`x/space/wbi/arc/search`) is a known high risk-control endpoint: it defaults to one request,
+  never retries a risk code, and its real availability is **unverified**.
+- The WBI mixin table (64 entries) came from a snapshot of `bilibili-API-collect`, a repository taken down on
+  2026-01-28 after a Bilibili legal letter.
+
+## Exit codes
+
+The code tells you what kind of failure happened, which matters when a script decides whether to retry:
+
+| Code | Meaning |
+|---|---|
+| 0 | success (including a genuinely empty result, which is reported as empty, not as failure) |
+| 2 | usage or configuration error; no request was sent |
+| 3 | request transport failure or malformed response |
+| 4 | a cookie was required and none was usable |
+| 5 | signature refused (`v_voucher`) |
+| 6 | HTTP status, or an accepted-but-unreadable send |
+| 7 | unexpected internal error (set `BILI_DEBUG=1` for the traceback) |
+| 8 | risk control on the posting path |
+| 130 | interrupted |
+
+## Cookies
+
+If you need transcripts or you want to post, point the tool at a **file path**. Never paste a cookie into a
+chat, a bug report, or a shell history you intend to share. Cookies are also the one thing this toolkit's
+error output is careful about: messages carry host and path only, never a query string, because subtitle
+URLs contain a signed `auth_key`.
+
+## Tests
+
+```sh
+python tests/bili_offline_test.py      # 129 tests, ~0.2 s, no network
+python tests/bundle_check.py .
+```
+
+The suite is offline by design: it drives the scripts through an injected fake network, and any unrouted
+request raises rather than silently returning empty. It also pins contract facts — every documented example
+in `SKILL.md` must still parse, the exit-code table in the docs must match the constants in the code, and no
+credential value may appear in output.
+
+## Layout
+
+```
+index.js            Harness bundle entry
+assets/
+  bili-read/        SKILL.md + scripts/bili.py
+  bili-post/        SKILL.md + scripts/bili_post.py
+locale/             en / zh bundle strings
+tests/              offline suites (injected network, no account)
+```
+
+## Relationship to the QQ bridge
+
+This repository has **no dependency on, and no shared code with**, [`qq-bridge-toolkit`](https://github.com/foxsave1015/qq-bridge-toolkit). They were split apart deliberately: different platform, different risk profile, different license surface. If you run both inside one DeepSeek Harness profile, install both bundles; nothing else is required.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Covers only this code, not the platform you are querying.

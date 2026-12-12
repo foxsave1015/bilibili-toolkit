@@ -55,7 +55,9 @@ jobs:
       - name: Offline suite (injected network, 129 tests)
         shell: bash
         # The explicit path matters: unittest discover defaults to test*.py and would collect nothing here.
-        run: python tests/bili_offline_test.py
+        run: python -B tests/bili_offline_test.py
+        # -B keeps the run from writing __pycache__ next to the tests; the suite also asserts the
+        # shipped assets tree stays free of it, so a stray bytecode dir fails loudly instead of lying.
 
       - name: Bundle structure check
         shell: bash

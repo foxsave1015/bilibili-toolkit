@@ -87,7 +87,7 @@ URLs contain a signed `auth_key`.
 ## Tests
 
 ```sh
-python tests/bili_offline_test.py      # 129 tests, ~0.2 s, no network
+python -B tests/bili_offline_test.py   # 129 tests, ~0.2 s, no network
 python tests/bundle_check.py .
 ```
 

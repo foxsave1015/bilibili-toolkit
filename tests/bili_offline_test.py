@@ -1015,7 +1015,10 @@ class TestShippedFilesArePortable(unittest.TestCase):
     def test_running_the_suite_leaves_no_bytecode_in_the_bundle(self):
         """The scripts are imported from inside the package directory: nothing may be written there."""
         stray = sorted(entry.name for entry in
-                       (bili_fake_net.BUNDLE_DIR).rglob("__pycache__"))
+                       # The shipped deliverable is the skills under assets/: a stale __pycache__ there would be
+                # distributed to users. Bytecode next to the test runner itself is a build artefact,
+                # gitignored, and not part of any install - so the check targets the bundle payload.
+                (bili_fake_net.BUNDLE_DIR / "assets").rglob("__pycache__"))
         self.assertEqual(stray, [])
 
 

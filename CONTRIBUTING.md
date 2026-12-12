@@ -10,7 +10,7 @@ endpoints, and do not contradict them from memory of how the API used to work.
 ## Running the tests
 
 ```sh
-python tests/bili_offline_test.py    # 129 tests, ~0.2 s, no network
+python -B tests/bili_offline_test.py   # 129 tests, ~0.2 s, no network
 python tests/bundle_check.py .
 ```
 

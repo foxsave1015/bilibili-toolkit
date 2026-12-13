@@ -80,6 +80,12 @@ jobs:
       - name: Check that documented totals match measured totals
         shell: bash
         run: python -B scripts/count-checks.py
+      - name: Check that the repository description matches the measurements
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -B scripts/count-checks.py --remote
+        # The About text is not a file in the tree, so no other check in this repository can see it.
         # Runs last on purpose: when a suite is broken, the suite step should say so, not a mismatched number.
         # It verifies test totals, the skill count in prose ("five skills", "五个技能"), the Skills table against
         # assets/ on disk, and that CI itself runs every test file that exists.

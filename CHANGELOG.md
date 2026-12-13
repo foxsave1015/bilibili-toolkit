@@ -2,6 +2,22 @@
 
 Notable changes to this bundle. Dates are ISO 8601.
 
+## [1.5.2] - 2026-12-13
+
+### Added
+- `scripts/count-checks.py --remote` checks the **repository description** (the About text on GitHub) against
+  the measured test total and the number of skills on disk, and CI runs it with `GITHUB_TOKEN`. The description
+  here said "129 offline tests" for several releases after the suites measured 250 - and no counter in this
+  repository could see it, because every check reads files inside the tree and the description is not one.
+- Numbers written as words are checked in the description as well ("five skills"), because that is the form
+  that rotted before.
+
+### Fixed
+- The first version of that check shipped with `json` not imported: I removed the import in 1.5.1 when I
+  dropped a manifest comparison and did not notice the new helper needed it. It failed on its own first run,
+  which is the intended behaviour of the check: `http 0: NameError: name 'json' is not defined`. The script now
+  audits its own imports statically before doing anything else.
+
 ## [1.5.1] - 2026-12-13
 
 ### Fixed

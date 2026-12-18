@@ -57,6 +57,7 @@
   },
   "scripts": {
     "test:live": "python -B tests/bili_live_offline_test.py",
-    "test:counts": "python -B scripts/count-checks.py"
+    "test:counts": "python -B scripts/count-checks.py",
+    "check:market": "node scripts/market-check.mjs"
   }
 }

@@ -28,10 +28,14 @@ Notable changes to this bundle. Dates are ISO 8601.
   read what the loop decided about itself. Boring on purpose: a bad week cannot self-amplify the
   profile into nonsense. `run` now records the per-video profile hits that make this attribution
   possible.
-- 37 offline tests in `tests/bili_feed_offline_test.py` driving the loop through the same fake
-  network as the other suites (unrouted URL raises). Total is now 287 across six suites.
-- `ROADMAP.md` at the root: what the autonomous bet is, what comes after 1.6.0 (reading replies
-  to the agent's own comments), and the list of things this bundle will not do on purpose.
+- `replies --bvid X --rpid Y`: read the thread under one of the loop's own comments (`/x/v2/reply/reply`,
+  capped at `max_replies`, default 20). Read-only on purpose — someone arguing with the agent is the
+  best signal the loop can get, and what to do about it stays the caller's judgement. A risk-control
+  hit mid-thread keeps and prints the rows already read, then exits 8.
+- 42 offline tests in `tests/bili_feed_offline_test.py` driving the loop through the same fake
+  network as the other suites (unrouted URL raises). Total is now 292 across six suites.
+- `ROADMAP.md` at the root: what the autonomous bet is, what comes after 1.6.0, and the list of
+  things this bundle will not do on purpose.
 - While updating the Tests section: the README listed `bili_live_offline_test.py` twice; the
   duplicate line is gone and the feed suite takes its place.
 

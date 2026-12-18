@@ -13,7 +13,7 @@ other autonomous bits in the sibling repositories.
 
 ## Now
 
-1. Push `feat/bili-feed` and land it as 1.6.0. Everything on that branch is local-verified (37
+1. Push `feat/bili-feed` and land it as 1.6.0. Everything on that branch is local-verified (42
    offline tests in the feed suite) and blocked on nothing but connectivity.
 2. First real call of `x/polymer/web-dynamic/v1/feed/all`. The whole skill is transcribed from
    upstream docs; nobody here has seen the live shape. Expect `flatten_feed` to need a patch — that
@@ -27,10 +27,11 @@ other autonomous bits in the sibling repositories.
   behind watched-but-never-mentioned ones after a cooldown, bounded to one step per pass and floored
   at the config seed, with every move logged. The live question left is whether the outcome rules
   are actually good signals — that needs a real account's weeks of data, not more test stubs.
-- **Comment follow-through.** After posting, read the replies to your own comment. If someone argued
-  with the agent, that is the most interesting signal the loop can get, and right now it lands
-  nowhere. A `replies --rpid` subcommand, capped reads, no auto-response until the judgement story
-  is better than "reply to everything".
+- ~~**Comment follow-through.** After posting, read the replies to your own comment.~~ Done on this
+  branch: `replies --bvid X --rpid Y` pages `/x/v2/reply/reply` up to `max_replies`, prints the thread,
+  logs the read, and posts nothing — no auto-response, because "reply to everything" is still a worse
+  judgement story than the agent deciding per thread. A mid-thread risk-control hit keeps the rows
+  already read and exits 8. What the agent *does* with an argument stays open, and that is the point.
 - **Multi-account later, not now.** The state file is single-identity. Nothing in the design blocks
   two fish tanks side by side; nothing has been tested with two either.
 

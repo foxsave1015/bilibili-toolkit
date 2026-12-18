@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bili_fake_net  # noqa: E402
-from bili_fake_net import FakeNetwork, Sleeper, load_script, nav, reply_feed, run, view  # noqa: E402
+from bili_fake_net import FakeNetwork, Sleeper, comment_row, load_script, nav, reply_feed, run, view  # noqa: E402
 
 FEED_SCRIPT = bili_fake_net.BUNDLE_DIR / "assets" / "bili-feed" / "scripts" / "bili_feed.py"
 bili_feed = load_script(FEED_SCRIPT, "bili_feed_client")
@@ -34,6 +34,7 @@ FEED_PATH = "/x/polymer/web-dynamic/v1/feed/all"
 VIEW_PATH = "/x/web-interface/view"
 ADD_PATH = "/x/v2/reply/add"
 FLAT_PATH = "/x/v2/reply"
+REPLY_PATH = "/x/v2/reply/reply"
 
 COOKIE_TEXT = "SESSDATA=SECRETTOKENvalue1234567890; bili_jct=SECRETJCTvalue0987654321"
 
@@ -523,6 +524,63 @@ class TestRunRecordsHits(FeedCase):
         self.assertEqual(entry["action"], "watched")
         self.assertEqual(entry["hits"], [["keywords", "AI"]],
                          "without hits recorded, reflect cannot attribute outcomes")
+
+class TestReplies(FeedCase):
+    """replies reads a thread under one of our own comments: capped, read-only, honest exit codes."""
+
+    def test_reads_thread_and_caps_at_max_replies(self):
+        config_path = os.path.join(self.tmp.name, "cfg.json")
+        with open(config_path, "w", encoding="utf-8") as handle:
+            json.dump({"max_replies": 4}, handle)
+        net = self.base_routes()
+        net.route(REPLY_PATH, reply_feed([comment_row(i, likes=i) for i in range(10)]))
+        result = self.run_feed(net, ["replies", "--bvid", "BV1xx411c7mD", "--rpid", "1001",
+                                     "--config", config_path])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        self.assertIn("- user0 (like 0): comment number 0", result.stdout)
+        self.assertIn("capped by max_replies", result.stdout)
+        self.assertEqual(result.stdout.count("\n- user"), 4, "hard cap, whatever the API returned")
+        event = self.load_state()["log"][-1]
+        self.assertEqual(event["event"], "replies")
+        self.assertEqual(event["count"], 4)
+
+    def test_empty_thread_is_normal(self):
+        net = self.base_routes()
+        net.route(REPLY_PATH, reply_feed([]))
+        result = self.run_feed(net, ["replies", "--bvid", "BV1xx411c7mD", "--rpid", "1001"])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        self.assertIn("empty thread is normal", result.combined)
+
+    def test_missing_args_exit_config(self):
+        net = self.base_routes()
+        result = self.run_feed(net, ["replies", "--bvid", "BV1xx411c7mD"])
+        self.assertEqual(result.code, EXIT_CONFIG)
+        self.assertEqual(net.paths(), [], "no traffic before the args are checked")
+
+    def test_view_without_aid_exit_api(self):
+        net = self.base_routes()
+        net.route(VIEW_PATH, {"code": 0, "message": "0", "data": {}})
+        result = self.run_feed(net, ["replies", "--bvid", "BV1xx411c7mD", "--rpid", "1001"])
+        self.assertEqual(result.code, EXIT_API)
+        self.assertEqual(net.exact_hits(REPLY_PATH), 0, "no point paging without an oid")
+
+    def test_risk_mid_thread_keeps_rows_and_exits_risk(self):
+        net = self.base_routes()
+        seen = {"n": 0}
+
+        def first_page_ok(record):
+            seen["n"] += 1
+            if seen["n"] == 1:
+                return reply_feed([comment_row(i) for i in range(10)])
+            return {"code": -412, "message": "frozen"}
+
+        net.route(REPLY_PATH, first_page_ok)
+        result = self.run_feed(net, ["replies", "--bvid", "BV1xx411c7mD", "--rpid", "1001"])
+        self.assertEqual(result.code, EXIT_RISK, "risk mid-read must still escalate, rows or no rows")
+        self.assertIn("10 row(s) already read", result.combined)
+        self.assertEqual(result.stdout.count("\n- user"), 10, "read rows are not thrown away")
+        self.assertEqual(self.load_state()["log"][-1]["count"], 10)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

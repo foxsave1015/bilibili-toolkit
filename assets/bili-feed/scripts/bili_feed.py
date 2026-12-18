@@ -55,6 +55,7 @@ VIEW_PATH = "/x/web-interface/view"
 NAV_PATH = "/x/web-interface/nav"
 ADD_PATH = "/x/v2/reply/add"
 FLAT_PATH = "/x/v2/reply"
+REPLY_PATH = "/x/v2/reply/reply"
 
 # The mixin table the web endpoints use for WBI signing (64 entries, documented in
 # bilibili-API-collect; same table bili-read ships).
@@ -107,6 +108,8 @@ DEFAULT_CONFIG = {
     "reflect_cooldown_days": 3,
     # one reflect pass moves a weight by at most this much; keeps self-editing bounded
     "reflect_step": 0.5,
+    # how many reply rows `replies` prints at most (the endpoint still pages; we do not chase them)
+    "max_replies": 20,
 }
 
 DEFAULT_STATE = {"seen": {}, "profile": {"keywords": {}, "authors": {}},
@@ -708,6 +711,68 @@ def cmd_reflect(args, client: Client, state: dict, config: dict) -> int:
     return EXIT_OK
 
 
+def cmd_replies(args, client: Client, state: dict, config: dict) -> int:
+    """Read replies under one of the loop's own comments. Capped, read-only, never auto-answers.
+
+    Someone arguing with the agent is the most interesting signal the loop can get - but what to
+    do with it stays the caller's judgement, which is why this prints text and posts nothing.
+    """
+    if not args.bvid or not args.rpid:
+        print("replies needs --bvid and --rpid (the comment whose thread to read)")
+        return EXIT_CONFIG
+    try:
+        detail = client.get(VIEW_PATH, {"bvid": args.bvid}) or {}
+    except RiskControl as error:
+        print(f"Aborted by risk control while resolving the video: {error}\n- wait minutes, do not retry now.")
+        return EXIT_RISK
+    except FeedError as error:
+        print(f"Not read: {error}")
+        return error.exit_code
+    oid = detail.get("aid")
+    if not oid:
+        print(f"Not read: {VIEW_PATH} returned code 0 with no aid for {args.bvid}")
+        return EXIT_API
+    limit = int(config.get("max_replies", DEFAULT_CONFIG["max_replies"]))
+    rows: list = []
+    page = 1
+    risk_hit = False
+    while len(rows) < limit:
+        ps = str(min(20, limit - len(rows)))
+        try:
+            feed = client.get(REPLY_PATH, {"type": "1", "oid": str(oid), "root": str(args.rpid),
+                                           "pn": str(page), "ps": ps}) or {}
+        except RiskControl as error:
+            print(f"Aborted by risk control mid-thread: {error}\n"
+                  f"- {len(rows)} row(s) already read are kept below; do not retry now.")
+            risk_hit = True
+            break
+        except FeedError as error:
+            print(f"Stopped paging: {error}")
+            break
+        batch = (feed.get("data") or {}).get("replies") or feed.get("replies") or []
+        rows.extend(batch)
+        page += 1
+        if len(batch) == 0:
+            break
+    rows = rows[:limit]
+    print(f"# Replies to rpid {args.rpid} on {args.bvid} ({len(rows)} shown"
+          f"{', capped by max_replies' if page > 1 or len(rows) >= limit else ''})")
+    for row in rows:
+        who = (row.get("member") or {}).get("uname", "?")
+        text = (row.get("content") or {}).get("message", "").replace("\n", " ")[:180]
+        like = (row.get("like") if isinstance(row.get("like"), int) else 0) or 0
+        print(f"- {who} (like {like}): {text}")
+    if not rows:
+        print("(none yet - empty thread is normal, not an error)")
+    print("Read-only by design: this command will not answer them. Whether any reply deserves a "
+          "second comment is the agent's call, and the daily cap still applies to whatever it decides.")
+    state.setdefault("log", []).append({"ts": int(client.clock()), "event": "replies",
+                                        "bvid": args.bvid, "rpid": args.rpid, "count": len(rows)})
+    del state["log"][:-200]
+    write_json(args.state, state)
+    return EXIT_RISK if risk_hit else EXIT_OK
+
+
 def cmd_status(args, client: Client, state: dict, config: dict) -> int:
     print("# Status")
     print(f"- seen videos: {len(state.get('seen', {}))} "
@@ -723,7 +788,7 @@ def cmd_status(args, client: Client, state: dict, config: dict) -> int:
 
 
 COMMANDS = {"run": cmd_run, "comment": cmd_comment, "learn": cmd_learn, "reflect": cmd_reflect,
-            "profile": cmd_profile, "status": cmd_status}
+            "replies": cmd_replies, "profile": cmd_profile, "status": cmd_status}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -738,6 +803,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--sleep", type=float, default=DEFAULT_SLEEP)
     # per-command flags (argparse tolerates them being passed to the wrong command; handlers check)
     parser.add_argument("--bvid")
+    parser.add_argument("--rpid", help="replies: root comment id whose thread to read")
     parser.add_argument("--message")
     parser.add_argument("--yes", action="store_true")
     parser.add_argument("--set", dest="set_pair", help="learn: name=weight (or --set name --bump 0.5)")

@@ -16,6 +16,7 @@ python assets/bili-feed/scripts/bili_feed.py run --cookie-file <path> --format j
 python assets/bili-feed/scripts/bili_feed.py learn --set 量化=2.5                 # teach a keyword weight
 python assets/bili-feed/scripts/bili_feed.py learn --set 某UP=3 --author
 python assets/bili-feed/scripts/bili_feed.py reflect                             # learn from outcomes
+python assets/bili-feed/scripts/bili_feed.py replies --bvid BV1x --rpid 123 --cookie-file <path>   # read your thread
 python assets/bili-feed/scripts/bili_feed.py profile                             # merged seed+learned
 python assets/bili-feed/scripts/bili_feed.py status                              # seen/budget/log
 python assets/bili-feed/scripts/bili_feed.py comment --bvid BV1x --message "..." --cookie-file <path>          # dry run
@@ -27,7 +28,7 @@ per-day send counts, the last 200 events. Config (`--config`, JSON) seeds keywor
 `min_score`, `max_watch`, `max_decisions`, `daily_comment_cap` (default 3), `max_pages` (default 1 —
 each extra page is one more signed request against a risk-controlled endpoint), `max_duration`
 (seconds, 0 = off), `min_views` (0 = off), `max_per_author` (watch cap per uploader per round,
-0 = off), `reflect_cooldown_days` (3) and `reflect_step` (0.5). Learned state overrides config seeds.
+0 = off), `reflect_cooldown_days` (3), `reflect_step` (0.5) and `max_replies` (20). Learned state overrides config seeds.
 The three hard filters only apply after the item already scored above `min_score`: the view request
 gets spent, the item comes back as `filtered` (not `watched`), and it burns no watch budget.
 
@@ -63,6 +64,12 @@ videos promote the keyword/author hits that pulled them in; watched-but-silent v
 `reflect_cooldown_days`) demote theirs, never below the config seed, at most `reflect_step` per pass.
 Call it whenever — it is purely local, no request leaves the machine. The moves go to the state log;
 read them, and override with `learn` when the loop learned the wrong lesson.
+
+`replies --bvid X --rpid Y` reads the thread under one of the loop's own comments (capped at
+`max_replies`, read back as text, and the read goes to the state log). It posts nothing: whether a
+reply deserves a second comment is the agent's call, made through `comment` with the daily cap
+still attached. If risk control hits mid-thread, rows already read are printed and the exit is 8 —
+the partial read is real, just don't retry against a cooling-down endpoint.
 
 Exit codes: 0 ok · 2 config/args · 3 API answer · 4 needs cookie · 5 captcha · 6 accepted not
 verified · 7 internal · 8 risk control · 9 daily cap reached.

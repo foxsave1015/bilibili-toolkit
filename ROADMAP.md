@@ -13,7 +13,7 @@ other autonomous bits in the sibling repositories.
 
 ## Now
 
-1. Push `feat/bili-feed` and land it as 1.6.0. Everything on that branch is local-verified (30
+1. Push `feat/bili-feed` and land it as 1.6.0. Everything on that branch is local-verified (37
    offline tests in the feed suite) and blocked on nothing but connectivity.
 2. First real call of `x/polymer/web-dynamic/v1/feed/all`. The whole skill is transcribed from
    upstream docs; nobody here has seen the live shape. Expect `flatten_feed` to need a patch — that
@@ -22,12 +22,11 @@ other autonomous bits in the sibling repositories.
 
 ## Next, in rough order
 
-- **Auto-learn the profile instead of only accepting what the agent teaches it.** Today `learn` is
-  manual: the agent says "量化=2.5". A first step toward the loop actually improving itself is a
-  `reflect` pass over `seen`: videos the agent commented on are by definition interesting, videos
-  watched and never mentioned again are less so. Bump weights by outcome, bounded (no weight moves
-  more than 1.0 per reflect), and log every adjustment so a human can read what the loop decided
-  about itself.
+- ~~**Auto-learn the profile instead of only accepting what the agent teaches it.**~~ Done on this
+  branch: `reflect` walks `seen`, promotes the profile hits behind commented videos, demotes hits
+  behind watched-but-never-mentioned ones after a cooldown, bounded to one step per pass and floored
+  at the config seed, with every move logged. The live question left is whether the outcome rules
+  are actually good signals — that needs a real account's weeks of data, not more test stubs.
 - **Comment follow-through.** After posting, read the replies to your own comment. If someone argued
   with the agent, that is the most interesting signal the loop can get, and right now it lands
   nowhere. A `replies --rpid` subcommand, capped reads, no auto-response until the judgement story

@@ -429,5 +429,100 @@ class TestTransportSeams(unittest.TestCase):
                 self.assertNotIn(value, captured.getvalue())
 
 
+class TestReflect(FeedCase):
+    """reflect learns from the loop's own outcomes; the bounds are the point, so test the bounds."""
+
+    def seed_state(self, seen, profile=None):
+        with open(self.state, "w", encoding="utf-8") as handle:
+            json.dump({"seen": seen, "profile": profile or {"keywords": {}, "authors": {}},
+                       "sends": {}, "log": []}, handle)
+
+    def write_config(self, **keys):
+        path = os.path.join(self.tmp.name, "cfg.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(keys, handle)
+        return path
+
+    NOW = 1700000000
+    OLD = NOW - 10 * 86400
+
+    def test_commented_promotes_hit(self):
+        self.seed_state({"BV1a": {"ts": self.OLD, "action": "commented",
+                                  "hits": [["keywords", "AI"]]}})
+        cfg = self.write_config(keywords={"AI": 2.0})
+        result = self.run_feed(self.base_routes(),
+                               ["reflect", "--config", cfg])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        profile = self.load_state()["profile"]
+        self.assertEqual(profile["keywords"]["AI"], 2.5, "commenting validates the keyword by one step")
+        events = [e for e in self.load_state()["log"] if e["event"] == "reflect"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["delta"], 0.5)
+
+    def test_stale_unmentioned_demotes_toward_seed_and_stops_there(self):
+        # learned above the seeds: 某UP 2.1 over seed 1.6, 量化 already back at its seed
+        self.seed_state({"BV1a": {"ts": self.OLD, "action": "watched",
+                                  "hits": [["keywords", "量化"], ["authors", "某UP"]]}},
+                        profile={"keywords": {"量化": 1.0}, "authors": {"某UP": 2.1}})
+        cfg = self.write_config(keywords={"量化": 1.0}, authors={"某UP": 1.6})
+        result = self.run_feed(self.base_routes(), ["reflect", "--config", cfg])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        profile = self.load_state()["profile"]
+        # 量化 sits at its seed already -> untouched; 某UP was learned up -> demoted one step to the seed
+        self.assertEqual(profile["keywords"]["量化"], 1.0)
+        self.assertEqual(profile["authors"]["某UP"], 1.6)
+
+    def test_fresh_watched_is_left_alone(self):
+        self.seed_state({"BV1a": {"ts": self.NOW - 3600, "action": "watched",
+                                  "hits": [["keywords", "AI"]]}})
+        cfg = self.write_config(keywords={"AI": 2.0})
+        result = self.run_feed(self.base_routes(), ["reflect", "--config", cfg])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        self.assertIn("nothing to learn", result.combined)
+        self.assertEqual(self.load_state()["profile"]["keywords"], {})
+
+    def test_repeated_signals_move_at_most_one_step_per_pass(self):
+        self.seed_state({f"BV{i}": {"ts": self.OLD, "action": "commented",
+                                    "hits": [["keywords", "AI"]]} for i in (1, 2, 3)})
+        cfg = self.write_config(keywords={"AI": 2.0})
+        self.run_feed(self.base_routes(), ["reflect", "--config", cfg])
+        got = self.load_state()["profile"]["keywords"]["AI"]
+        self.assertEqual(got, 2.5, "three comments still mean one bounded step; no runaway self-edit")
+
+    def test_demote_clamps_at_seed(self):
+        self.seed_state({"BV1a": {"ts": self.OLD, "action": "watched",
+                                  "hits": [["keywords", "量化"]]}})
+        cfg = self.write_config(keywords={"量化": 1.3}, reflect_step=0.5)
+        # state learned it at 1.5, above a 1.3 seed: one demotion lands on 1.0? no - clamps to 1.3
+        self.seed_state({"BV1a": {"ts": self.OLD, "action": "watched",
+                                  "hits": [["keywords", "量化"]]}},
+                        profile={"keywords": {"量化": 1.5}, "authors": {}})
+        result = self.run_feed(self.base_routes(), ["reflect", "--config", cfg])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        self.assertEqual(self.load_state()["profile"]["keywords"]["量化"], 1.3)
+
+    def test_no_network_and_state_untouched_without_signals(self):
+        self.seed_state({"BV1a": {"ts": self.OLD, "action": "error", "hits": []}})
+        net = self.base_routes()
+        result = self.run_feed(net, ["reflect"])
+        self.assertEqual(net.paths(), [], "reflect is purely local")
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        with open(self.state, encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["profile"], {"keywords": {}, "authors": {}})
+
+
+class TestRunRecordsHits(FeedCase):
+    def test_watched_entry_carries_hits_for_reflect(self):
+        config_path = os.path.join(self.tmp.name, "cfg.json")
+        with open(config_path, "w", encoding="utf-8") as handle:
+            json.dump({"keywords": {"AI": 2.0}}, handle)
+        net = self.base_routes()
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie, "--config", config_path])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        entry = self.load_state()["seen"]["BV1feed0001"]
+        self.assertEqual(entry["action"], "watched")
+        self.assertEqual(entry["hits"], [["keywords", "AI"]],
+                         "without hits recorded, reflect cannot attribute outcomes")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

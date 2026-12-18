@@ -103,6 +103,10 @@ DEFAULT_CONFIG = {
     "max_duration": 0,
     "min_views": 0,
     "max_per_author": 0,
+    # reflect demotes a watched-but-never-mentioned video only after this many days
+    "reflect_cooldown_days": 3,
+    # one reflect pass moves a weight by at most this much; keeps self-editing bounded
+    "reflect_step": 0.5,
 }
 
 DEFAULT_STATE = {"seen": {}, "profile": {"keywords": {}, "authors": {}},
@@ -312,19 +316,22 @@ def merged_profile(config: dict, state: dict) -> dict:
     return profile
 
 
-def score_of(title: str, author: str, profile: dict) -> tuple[float, list]:
+def score_of(title: str, author: str, profile: dict) -> tuple[float, list, list]:
     reasons = []
+    hits = []
     score = 0.0
     lowered = title.lower()
     for word, weight in profile["keywords"].items():
         if word.lower() in lowered:
             score += float(weight)
             reasons.append(f"keyword:{word}({weight:+g})")
+            hits.append(["keywords", word])
     for name, weight in profile["authors"].items():
         if name.lower() in author.lower():
             score += float(weight)
             reasons.append(f"author:{name}({weight:+g})")
-    return score, reasons
+            hits.append(["authors", name])
+    return score, reasons, hits
 
 
 def flatten_feed(data: dict) -> list:
@@ -413,7 +420,7 @@ def cmd_run(args, client: Client, state: dict, config: dict) -> int:
             stats["skipped_seen"] += 1
             continue
         stats["fresh"] += 1
-        score, reasons = score_of(row["title"], row["author"], profile)
+        score, reasons, hits = score_of(row["title"], row["author"], profile)
         if score < float(config.get("min_score", DEFAULT_CONFIG["min_score"])):
             stats["below_min"] += 1
             record = {"bvid": row["bvid"], "title": row["title"], "author": row["author"],
@@ -476,7 +483,7 @@ def cmd_run(args, client: Client, state: dict, config: dict) -> int:
                   "duration": detail.get("duration"), "aid": detail.get("aid"),
                   "desc": (detail.get("desc") or "")[:200]}
         seen[row["bvid"]] = {"ts": int(client.clock()), "action": "watched", "score": round(score, 3),
-                             "aid": detail.get("aid")}
+                             "aid": detail.get("aid"), "hits": hits}
         decisions.append(record)
     decisions.sort(key=lambda record: (-record["score"], record["bvid"]))
     decisions = decisions[: int(config.get("max_decisions", DEFAULT_CONFIG["max_decisions"]))]
@@ -637,6 +644,70 @@ def cmd_profile(args, client: Client, state: dict, config: dict) -> int:
     return EXIT_OK
 
 
+def cmd_reflect(args, client: Client, state: dict, config: dict) -> int:
+    """Learn from the loop's own behaviour instead of only from the agent's `learn` calls.
+
+    Outcome rules, deliberately boring: commenting on a video means the profile words that
+    pulled it in were right (+step); watching and never mentioning it after a cooldown means
+    they were probably wrong (-step, but never below the config seed). A single pass moves any
+    weight at most `reflect_step`, and every move is logged so a human can read what the loop
+    decided about itself.
+    """
+    seen = state.get("seen", {})
+    profile = state.setdefault("profile", {"keywords": {}, "authors": {}})
+    seeds = {**config.get("keywords", {}), **config.get("authors", {})}
+    step = float(config.get("reflect_step", DEFAULT_CONFIG["reflect_step"]))
+    cooldown = int(config.get("reflect_cooldown_days",
+                              DEFAULT_CONFIG["reflect_cooldown_days"])) * 86400
+    now = int(client.clock())
+    commented = {b for b, v in seen.items() if v.get("action") == "commented"}
+    moves: dict = {}   # (table, name) -> delta accumulated this pass
+    demoted = promoted = 0
+    for bvid, entry in seen.items():
+        action = entry.get("action")
+        if action not in ("watched", "commented"):
+            continue
+        if action == "watched" and now - int(entry.get("ts", now)) < cooldown:
+            continue  # too fresh to call silence a verdict
+        for table, name in entry.get("hits") or []:
+            if action == "commented":
+                delta = step
+                promoted += 1
+            else:
+                seed = float(seeds.get(name, 0.0))
+                current = profile.get(table, {}).get(name, seed)
+                if current <= seed:
+                    continue  # already back at the seed; no self-reinforcing decay
+                delta = -step
+                demoted += 1
+            moves[(table, name)] = round(moves.get((table, name), 0.0) + delta, 6)
+    if not moves:
+        print("# Reflect\n- nothing to learn this pass "
+              f"({len(commented)} commented, cooldown {cooldown // 86400}d, step {step:+g})")
+        return EXIT_OK
+    for (table, name), delta in sorted(moves.items()):
+        target = profile.setdefault(table, {})
+        seed = float(seeds.get(name, 0.0))
+        old = float(target.get(name, seed))
+        bounded = max(-step, min(step, delta))  # one step per pass even with multi-hits
+        new = max(seed, old + bounded) if bounded < 0 else old + bounded
+        target[name] = round(new, 6)
+        state.setdefault("log", []).append({"ts": now, "event": "reflect", "table": table,
+                                            "name": name, "from": round(old, 6),
+                                            "to": round(new, 6), "delta": round(new - old, 6)})
+    state.setdefault("log", []).append({"ts": now, "event": "reflect_pass",
+                                        "moves": len(moves), "promoted": promoted,
+                                        "demoted": demoted})
+    del state["log"][:-200]
+    write_json(args.state, state)
+    print(f"# Reflect ({promoted} promote, {demoted} demote signals, {len(moves)} weights moved)")
+    for (table, name), delta in sorted(moves.items()):
+        print(f"- {table[:-1]} {name!r}: {profile[table][name]:+g}")
+    print("Saved. Weights move at most one step per pass and never below the config seed, so a "
+          "bad week cannot self-amplify the profile into nonsense.")
+    return EXIT_OK
+
+
 def cmd_status(args, client: Client, state: dict, config: dict) -> int:
     print("# Status")
     print(f"- seen videos: {len(state.get('seen', {}))} "
@@ -651,7 +722,7 @@ def cmd_status(args, client: Client, state: dict, config: dict) -> int:
     return EXIT_OK
 
 
-COMMANDS = {"run": cmd_run, "comment": cmd_comment, "learn": cmd_learn,
+COMMANDS = {"run": cmd_run, "comment": cmd_comment, "learn": cmd_learn, "reflect": cmd_reflect,
             "profile": cmd_profile, "status": cmd_status}
 
 

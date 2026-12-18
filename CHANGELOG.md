@@ -21,11 +21,17 @@ Notable changes to this bundle. Dates are ISO 8601.
   after the view detail arrives, as `filtered`, without burning watch budget. `has_more` without an
   offset stops the walk instead of guessing parameters; a shape change should look like a short
   round, not a wall of refusals.
-- 30 offline tests in `tests/bili_feed_offline_test.py` driving the loop through the same fake
-  network as the other suites (unrouted URL raises). Total is now 280 across six suites.
-- `ROADMAP.md` at the root: what the autonomous bet is, what comes after 1.6.0 (a `reflect` pass
-  that learns from outcomes, reading replies to the agent's own comments), and the list of things
-  this bundle will not do on purpose.
+- `reflect`, the loop learning from its own outcomes instead of only from `learn`: a commented
+  video promotes the profile words that pulled it in, a watched-but-never-mentioned video (after a
+  cooldown, default 3 days) demotes them, never below the config seed, and never more than one
+  step (`reflect_step`, default 0.5) per pass. Every move lands in the state log so a human can
+  read what the loop decided about itself. Boring on purpose: a bad week cannot self-amplify the
+  profile into nonsense. `run` now records the per-video profile hits that make this attribution
+  possible.
+- 37 offline tests in `tests/bili_feed_offline_test.py` driving the loop through the same fake
+  network as the other suites (unrouted URL raises). Total is now 287 across six suites.
+- `ROADMAP.md` at the root: what the autonomous bet is, what comes after 1.6.0 (reading replies
+  to the agent's own comments), and the list of things this bundle will not do on purpose.
 - While updating the Tests section: the README listed `bili_live_offline_test.py` twice; the
   duplicate line is gone and the feed suite takes its place.
 

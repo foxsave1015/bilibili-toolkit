@@ -13,6 +13,9 @@ import io
 import json
 import re
 import sys
+import os
+import shutil
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -330,6 +333,63 @@ class TestContractsMatchTheDocs(unittest.TestCase):
         self.assertNotIn("cookie/refresh", source)
         self.assertIn("not implemented", self.SKILL)
 
+
+
+class CookieFileShapes(unittest.TestCase):
+    """The parser must accept what people paste, and say which key it missed when it does not."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="bili-cookie-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write(self, text: str) -> str:
+        path = os.path.join(self.tmp, "cookies.txt")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return path
+
+    def test_header_one_line(self):
+        path = self._write("buvid3=ABC; SESSDATA=5cc6%2Cx%2Cy; bili_jct=deadbeef; DedeUserID=12345; sid=abc\n")
+        jar = bl.read_store(path)
+        self.assertEqual(jar["SESSDATA"], "5cc6%2Cx%2Cy")
+        self.assertEqual(jar["bili_jct"], "deadbeef")
+        self.assertEqual(jar["DedeUserID"], "12345")
+        self.assertEqual(jar["buvid3"], "ABC")
+
+    def test_store_one_pair_per_line(self):
+        path = self._write("SESSDATA=aaa\nbili_jct=bbb\nDedeUserID=123\n# a comment\n")
+        jar = bl.read_store(path)
+        self.assertEqual({"SESSDATA", "bili_jct", "DedeUserID"} - set(jar), set())
+
+    def test_mixed_lines_and_bom(self):
+        path = self._write("\ufeffSESSDATA=aaa; bili_jct=bbb\nDedeUserID=123\n")
+        jar = bl.read_store(path)
+        self.assertEqual(jar["SESSDATA"], "aaa")
+        self.assertEqual(jar["DedeUserID"], "123")
+
+    def test_base64_values_keep_equals_and_slashes(self):
+        path = self._write("SESSDATA=aaa\nbili_ticket=eyJhbGciOiJIUzI1NiJ9.abc/def==; bili_jct=bbb\n")
+        jar = bl.read_store(path)
+        self.assertEqual(jar["bili_ticket"], "eyJhbGciOiJIUzI1NiJ9.abc/def==")
+
+    def test_unrecognised_file_names_the_keys_it_needed(self):
+        path = self._write("foo=1; bar=2\n")
+        with self.assertRaises(bl.LoginError) as caught:
+            bl.read_store(path)
+        self.assertIn("SESSDATA", str(caught.exception))
+
+    def test_partial_file_names_the_missing_cookie(self):
+        path = self._write("buvid3=ABC; sid=xyz\n")
+        with self.assertRaises(bl.LoginError) as caught:
+            bl.read_store(path)
+        self.assertIn("none of them is SESSDATA", str(caught.exception))
+
+    def test_device_cookies_reach_the_wire(self):
+        jar = bl.read_store(self._write("SESSDATA=aaa; bili_jct=bbb; DedeUserID=123; buvid3=XYZ\n"))
+        header = bl.cookie_header(jar)
+        self.assertIn("buvid3=XYZ", header)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

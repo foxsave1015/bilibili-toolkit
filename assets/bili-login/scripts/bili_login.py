@@ -60,6 +60,11 @@ POLL_LABEL = {
 }
 
 COOKIE_NAMES = ("SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid")
+# Device-fingerprint cookies the platform expects alongside a logged-in session. bili-read keeps every pair;
+# bili-login used to keep only five names, so the same pasted file behaved differently depending on which
+# skill read it - and a session with no buvid is answered worse by risk control.
+DEVICE_NAMES = ("buvid3", "buvid4", "buvid_fp", "bili_ticket", "bili_ticket_expires", "b_nut", "_uuid")
+STORE_NAMES = COOKIE_NAMES + tuple(name for name in DEVICE_NAMES if name not in COOKIE_NAMES)
 REQUIRED_COOKIES = ("SESSDATA", "bili_jct", "DedeUserID")
 RISK_POLL_CODES = {-101, -111, -352, -412}
 
@@ -219,24 +224,54 @@ def write_store(path: str, jar: dict, refresh_token: str) -> None:
 
 
 def read_store(path: str) -> dict:
+    """Read a cookie file in either shape people actually have.
+
+    Two formats show up in practice and the old parser understood only one:
+      - the store this tool writes: one `name=value` pair per line
+      - a Cookie header pasted out of a browser's dev tools: one line, pairs separated by `; `
+
+    A pasted header used to parse as a single pair whose value swallowed the rest of the line, so SESSDATA
+    never entered the jar and `status` printed "the platform reports this session is not logged in" about a
+    bug in our own reader. Verified against the live platform with the same string: parsed correctly it
+    answers isLogin true; and nav returns 412 Precondition Failed with no User-Agent at all. So the old
+    message was wrong twice over.
+    """
     try:
         with open(path, encoding="utf-8-sig") as handle:
             raw = handle.read()
     except OSError as exc:
         raise LoginError(f"cookie file {path!r} could not be read: {exc.strerror or exc}", EXIT_USAGE) from exc
     jar: dict[str, str] = {}
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
+    other = 0
+    for chunk in re.split(r"[\r\n;]+", raw):
+        chunk = chunk.strip()
+        if not chunk or chunk.startswith("#") or "=" not in chunk:
             continue
-        name, _, value = line.partition("=")
-        if name.strip() in COOKIE_NAMES:
-            jar[name.strip()] = value.strip()
+        name, _, value = chunk.partition("=")
+        name = name.strip()
+        if name in STORE_NAMES:
+            jar[name] = value.strip()
+        else:
+            other += 1
+    if not jar:
+        raise LoginError(
+            f"cookie file {path!r} holds none of the names this tool needs "
+            f"({', '.join(sorted(STORE_NAMES))}); {other} other name(s) were present",
+            EXIT_USAGE,
+        )
+    if "SESSDATA" not in jar:
+        raise LoginError(
+            f"cookie file {path!r} parsed {len(jar)} cookie(s) but none of them is SESSDATA, which is what "
+            "authenticates; check that you copied the whole header",
+            EXIT_USAGE,
+        )
     return jar
 
 
 def cookie_header(jar: dict) -> str:
-    return "; ".join(f"{name}={jar[name]}" for name in COOKIE_NAMES if jar.get(name))
+    # auth cookies first, device cookies after: the order matches a browser and keeps the
+    # security-critical values easy to spot in a debug capture
+    return "; ".join(f"{name}={jar[name]}" for name in STORE_NAMES if jar.get(name))
 
 
 def verify_login(store: str, net: Transport) -> int:
@@ -264,7 +299,7 @@ def cmd_login(args, net: Transport, clock=time.monotonic, sleeper=time.sleep) ->
         code, data, headers = poll_once(net, key)
         if code == POLL_OK:
             jar = parse_set_cookie(headers)
-            for name in COOKIE_NAMES:
+            for name in STORE_NAMES:
                 if jar.get(name):
                     remember_secret(jar[name])
             refresh = str(data.get("refresh_token") or "")

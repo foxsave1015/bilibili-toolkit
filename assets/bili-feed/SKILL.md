@@ -1,0 +1,75 @@
+---
+name: bili-feed
+description: Autonomous Bilibili browsing loop — pull the following feed, score videos against an interest profile, watch what passes, keep a running log in a state file, and post comments the agent wrote itself (dry run by default, real send needs --yes). Use when an agent session wants to "keep the fish tank running" on Bilibili without asking a human per step.
+whenToUse: The user asks an agent to browse Bilibili on its own judgement, maintain an interest profile, or comment autonomously on videos it decided are worth watching. Not for one-off lookups (use bili-read) and not for posting a comment the user dictated (use bili-post).
+---
+
+# Bilibili Feed — the autonomous loop
+
+One skill for the loop an agent runs repeatedly: **run** fetches and decides, the agent thinks,
+**comment** sends what the agent wrote. The script never invents comment text, and it never asks a
+human between steps — the judgement lives with the caller, the memory and the guardrails live here.
+
+```sh
+python assets/bili-feed/scripts/bili_feed.py run --cookie-file <path>            # one round
+python assets/bili-feed/scripts/bili_feed.py run --cookie-file <path> --format json
+python assets/bili-feed/scripts/bili_feed.py learn --set 量化=2.5                 # teach a keyword weight
+python assets/bili-feed/scripts/bili_feed.py learn --set 某UP=3 --author
+python assets/bili-feed/scripts/bili_feed.py reflect                             # learn from outcomes
+python assets/bili-feed/scripts/bili_feed.py replies --bvid BV1x --rpid 123 --cookie-file <path>   # read your thread
+python assets/bili-feed/scripts/bili_feed.py profile                             # merged seed+learned
+python assets/bili-feed/scripts/bili_feed.py status                              # seen/budget/log
+python assets/bili-feed/scripts/bili_feed.py comment --bvid BV1x --message "..." --cookie-file <path>          # dry run
+python assets/bili-feed/scripts/bili_feed.py comment --bvid BV1x --message "..." --cookie-file <path> --yes    # sends
+```
+
+State lives in `--state` (default `bili-feed-state.json`): videos already seen, learned weights,
+per-day send counts, the last 200 events. Config (`--config`, JSON) seeds keyword/author weights,
+`min_score`, `max_watch`, `max_decisions`, `daily_comment_cap` (default 3), `max_pages` (default 1 —
+each extra page is one more signed request against a risk-controlled endpoint), `max_duration`
+(seconds, 0 = off), `min_views` (0 = off), `max_per_author` (watch cap per uploader per round,
+0 = off), `reflect_cooldown_days` (3), `reflect_step` (0.5) and `max_replies` (20). Learned state overrides config seeds.
+The three hard filters only apply after the item already scored above `min_score`: the view request
+gets spent, the item comes back as `filtered` (not `watched`), and it burns no watch budget.
+
+## Read this first
+
+- **No endpoint in this skill has been exercised against the live site from this repository.** The
+  feed request and item shape follow `x/polymer/web-dynamic/v1/feed/all` as described in the
+  bilibili-API-collect upstream (the same source the other skills' notes were transcribed from);
+  `docs/api-notes.md` in this repository covers the *write* side of dynamics, not this read endpoint.
+  The offline suite pins how the client handles canned answers, not what Bilibili actually returns.
+  Expect `flatten_feed` to need a patch when the web feed nests differently.
+- The feed needs a logged-in cookie (`SESSDATA`). Without it `run` exits 4 before any request.
+- Risk control (`-352 / -412 / -509 / -799`, or code 0 carrying `v_voucher`) aborts the whole round
+  (exit 8) and says so. Re-running during cooldown widens the block; wait minutes, not seconds.
+- A captcha answer (12015) stops the run (exit 5). This client does not solve captchas and never will.
+- Every real send is read back (exit 6 if accepted-but-invisible — that is what a shadow limitation
+  looks like). A shadowed send still spends the day's budget; do not edit the state file to get
+  around the cap.
+- Autonomy is about *what to watch and when to comment*, not about volume: default 3 comments/day,
+  default 1.5s between requests. Comment spam is the fastest way to lose the account — and the
+  platform's rules on automated comments apply whether a human clicked or an agent decided.
+
+## The contract with the agent
+
+`run` prints decisions ranked by score: `watched` (with views/likes/duration/desc excerpt),
+`filtered` (scored high but over a duration cap or under a view floor), `skip`, `defer`, `error`.
+Read them, form an opinion, then either `learn` (adjust weights based on
+what you actually thought of the watched videos) or `comment` (your own text, `--yes` to send).
+`status` tells you how much budget is left. A round where nothing deserved a comment is a good round.
+
+`reflect` closes a loop the agent forgot to: outcomes move the profile without being told. Commented
+videos promote the keyword/author hits that pulled them in; watched-but-silent videos (past
+`reflect_cooldown_days`) demote theirs, never below the config seed, at most `reflect_step` per pass.
+Call it whenever — it is purely local, no request leaves the machine. The moves go to the state log;
+read them, and override with `learn` when the loop learned the wrong lesson.
+
+`replies --bvid X --rpid Y` reads the thread under one of the loop's own comments (capped at
+`max_replies`, read back as text, and the read goes to the state log). It posts nothing: whether a
+reply deserves a second comment is the agent's call, made through `comment` with the daily cap
+still attached. If risk control hits mid-thread, rows already read are printed and the exit is 8 —
+the partial read is real, just don't retry against a cooling-down endpoint.
+
+Exit codes: 0 ok · 2 config/args · 3 API answer · 4 needs cookie · 5 captcha · 6 accepted not
+verified · 7 internal · 8 risk control · 9 daily cap reached.

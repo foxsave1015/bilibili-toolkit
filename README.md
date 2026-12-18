@@ -1,8 +1,9 @@
 # Bilibili Toolkit
 
-A DeepSeek Harness bundle with five skills: reading Bilibili data with bounded output, logging in by QR code,
-writing (comment, reply, like, coin, favourite, dynamic, danmaku) behind an explicit confirmation, and watching
-a live room. It posts nothing and sends nothing unless you pass `--yes`.
+A DeepSeek Harness bundle with six skills: reading Bilibili data with bounded output, logging in by QR code,
+writing (comment, reply, like, coin, favourite, dynamic, danmaku) behind an explicit confirmation, watching
+a live room, and an autonomous feed loop that lets an agent browse, learn what you like, and comment on its
+own judgement (dry run unless you pass `--yes`).
 
 It exists because the useful Bilibili endpoints are awkward from a script: comment feeds are signed, some
 signed endpoints work per-IP and some do not, danmaku are capped, and a rejected signature does not return
@@ -27,6 +28,7 @@ rest.
 | `bili-write` | comment, reply in a thread, like a video or a comment, coin, add/remove from a favourites folder, publish a text dynamic, send a private message, change the profile signature — every one dry-runs until you pass `--yes` |
 | `bili-live` | resolve a room id (the short/long distinction the API itself gets wrong), read the room card and the recent danmaku the HTTP endpoint serves, join the room's WebSocket feed and print packets, check which colours you may use, and send one danmaku with `--yes` |
 | `bili-login` | get cookies the documented way — print a QR code, the user scans it with the app, cookies are written to a file that is never echoed; check whether a stored session still authenticates; end a session |
+| `bili-feed` | the autonomous loop: pull the following feed, score videos against an interest profile kept in a state file, watch what passes, log what happened, and post comments the calling agent wrote itself — capped per day, read back after every send, aborts the round on risk control |
 ## Requirements
 
 Python 3.12 or newer, standard library only. No `requests`, no `httpx`, nothing to install.
@@ -131,7 +133,7 @@ URLs contain a signed `auth_key`.
 
 ## Tests
 
-250 offline tests across five suites, no network and no account required.
+292 offline tests across six suites, no network and no account required.
 
 ```sh
 python -B tests/bili_offline_test.py      # 129 tests: reading, signing, classification, cookie safety
@@ -139,7 +141,7 @@ python -B tests/bili_write_offline_test.py  # 40 tests: refusals, pacing, redact
 python -B tests/bili_login_offline_test.py  # 26 tests: header capture, two-layer status, no credential in output
 python -B tests/bili_live_offline_test.py   # 25 tests: 16-byte framing, zlib, id kinds, auth timing
 python -B tests/bili_post_offline_test.py   # 30 tests: the poster, its dry-run default and read-back
-python -B tests/bili_live_offline_test.py   # 25 tests: 16-byte framing, zlib, id kinds, auth timing
+python -B tests/bili_feed_offline_test.py   # 42 tests: scoring, seen-memory, caps, risk abort, read-back, paging, reflect, replies
 python -B scripts/count-checks.py     # measures the totals above; README must match
 python tests/bundle_check.py .
 ```
@@ -156,6 +158,7 @@ index.js            Harness bundle entry
 assets/
   bili-read/        SKILL.md + scripts/bili.py
   bili-post/        SKILL.md + scripts/bili_post.py
+  bili-feed/        SKILL.md + scripts/bili_feed.py
 locale/             en / zh bundle strings
 tests/              offline suites (injected network, no account)
 ```

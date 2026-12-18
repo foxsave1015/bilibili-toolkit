@@ -31,7 +31,8 @@ API_URL = "https://api.github.com"
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SUITES = ["bili_offline_test.py", "bili_post_offline_test.py", "bili_write_offline_test.py",
-          "bili_login_offline_test.py", "bili_live_offline_test.py"]
+          "bili_login_offline_test.py", "bili_live_offline_test.py",
+          "bili_feed_offline_test.py"]
 
 DOCS = ["README.md", "README.zh-CN.md"]
 
@@ -217,7 +218,8 @@ def main():
         print("\nfix the document, the CI step, or the script's SUITES list - but do not silence a check to forgive a lie.")
         sys.exit(1)
 
-    print(f"\nevery quoted total matches: {total} tests across {len(per_suite)} suites, {len(skills)} skills, and CI runs every test file on disk")
+    ran = sum(1 for _n, c, _o in rows if c)
+    print(f"\nevery quoted total matches: {total} tests across {ran} suites, {len(skills)} skills, and CI runs every test file on disk")
 
 
 if __name__ == "__main__":

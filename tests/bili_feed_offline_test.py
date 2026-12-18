@@ -296,6 +296,121 @@ class TestComment(FeedCase):
         self.assertEqual(len(net.calls), before, "the cap must stop the run before any request")
 
 
+class TestPaginationAndFilters(FeedCase):
+    """max_pages walks the feed with the returned offset; the three hard filters act on view detail."""
+
+    def pages(self, page_map, has_more_map=None, offset_map=None):
+        """Route the feed path by the requested page number."""
+        def answer(record):
+            page = int(record["params"].get("page", "1"))
+            data = {"code": 0, "message": "0", "data": {
+                "has_more": bool((has_more_map or {}).get(page, False)),
+                "offset": (offset_map or {}).get(page),
+                "items": [archive_item((page - 1) * 10 + index + 1, title)
+                          for index, title in enumerate(page_map.get(page, []))]}}
+            return data
+        net = FakeNetwork({NAV_PATH: nav(), FEED_PATH: answer})
+        net.route(VIEW_PATH, view())
+        return net
+
+    def write_config(self, values):
+        path = os.path.join(self.tmp.name, "cfg.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(values, handle)
+        return path
+
+    def test_second_page_follows_offset(self):
+        net = self.pages({1: ["AI 一页"], 2: ["AI 二页"]}, has_more_map={1: True},
+                         offset_map={1: "off-42"})
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie,
+                                     "--config", self.write_config({"keywords": {"AI": 2.0},
+                                                                    "max_pages": 2}),
+                                     "--format", "json"])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        payload = result.json()
+        self.assertEqual(payload["stats"]["pages"], 2)
+        self.assertEqual(payload["stats"]["total"], 2)
+        second = [call for call in net.calls_for(FEED_PATH) if call["params"].get("page") == "2"]
+        self.assertEqual(len(second), 1, "page 2 fetched exactly once")
+        self.assertEqual(second[0]["params"].get("offset"), "off-42",
+                         "has_more page must pass the returned offset, not guess one")
+
+    def test_has_more_without_offset_stops(self):
+        net = self.pages({1: ["AI 一页"], 2: ["AI 二页"]}, has_more_map={1: True})
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie,
+                                     "--config", self.write_config({"max_pages": 3})])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        self.assertEqual(net.exact_hits(FEED_PATH), 1,
+                         "offset missing is a shape change, not permission to guess parameters")
+        self.assertIn("no offset", result.stderr)
+
+    def test_duplicate_bvid_across_pages_counted_once(self):
+        def answer(record):
+            item = archive_item(7, "AI 同一条")
+            return {"code": 0, "message": "0", "data": {"has_more": int(record["params"].get("page", "1")) < 2,
+                                                        "offset": "o", "items": [item]}}
+        net = FakeNetwork({NAV_PATH: nav(), FEED_PATH: answer, VIEW_PATH: view()})
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie,
+                                     "--config", self.write_config({"keywords": {"AI": 2.0}, "max_pages": 2}),
+                                     "--format", "json"])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        payload = result.json()
+        self.assertEqual(payload["stats"]["total"], 1, "the same bvid on two pages is one item")
+
+    def test_duration_cap_filters_after_view(self):
+        # canned view has duration 200; a cap of 100 must filter it out
+        net = self.pages({1: ["AI 长视频"]})
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie,
+                                     "--config", self.write_config({"keywords": {"AI": 2.0},
+                                                                    "max_duration": 100}),
+                                     "--format", "json"])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        payload = result.json()
+        actions = [row["action"] for row in payload["decisions"]]
+        self.assertEqual(actions, ["filtered"])
+        self.assertEqual(payload["stats"]["watched"], 0)
+        self.assertEqual(payload["stats"]["filtered"], 1)
+        why = payload["decisions"][0]["why"]
+        self.assertIn("keyword:AI(+2)", why, "the profile reasons still ride along")
+        self.assertTrue(any("over cap 100s" in note for note in why), why)
+        self.assertEqual(self.load_state()["seen"]["BV1feed0001"]["action"], "filtered")
+
+    def test_min_views_floor(self):
+        net = self.pages({1: ["AI 冷启动"]})
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie,
+                                     "--config", self.write_config({"keywords": {"AI": 2.0},
+                                                                    "min_views": 101}),
+                                     "--format", "json"])
+        payload = result.json()
+        self.assertEqual([row["action"] for row in payload["decisions"]], ["filtered"])
+        self.assertIn("below floor", " ".join(payload["decisions"][0]["why"]))
+
+    def test_per_author_cap_defers_extras(self):
+        net = self.pages({1: ["AI 一", "AI 二", "AI 三"]})
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie,
+                                     "--config", self.write_config({"keywords": {"AI": 2.0},
+                                                                    "max_per_author": 1,
+                                                                    "max_watch": 5}),
+                                     "--format", "json"])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        payload = result.json()
+        by_action = {}
+        for row in payload["decisions"]:
+            by_action.setdefault(row["action"], []).append(row)
+        self.assertEqual(len(by_action.get("watched", [])), 1)
+        self.assertEqual(len(by_action.get("defer", [])), 2)
+        self.assertIn("author cap", " ".join(by_action["defer"][0]["why"]))
+
+    def test_default_single_page(self):
+        # page 1 explicitly asks for more; without max_pages in config the round must still stop
+        net = self.pages({1: ["普通视频"], 2: ["普通视频二"]}, has_more_map={1: True},
+                         offset_map={1: "off-1"})
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        self.assertEqual(net.exact_hits(FEED_PATH), 1,
+                         "one page per round unless config asks for more")
+
+
 class TestTransportSeams(unittest.TestCase):
     def test_client_sleep_floor(self):
         net = FakeNetwork({NAV_PATH: nav()})

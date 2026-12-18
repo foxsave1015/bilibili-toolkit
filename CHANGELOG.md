@@ -15,8 +15,17 @@ Notable changes to this bundle. Dates are ISO 8601.
 - The guardrails that do not move: no cookie means no feed request (exit 4), risk-control answers
   abort the whole round instead of retrying into a wider block, a captcha answer stops the run, an
   accepted-but-invisible send reports exit 6 and still spends the day's budget.
-- 23 offline tests in `tests/bili_feed_offline_test.py` driving the loop through the same fake
-  network as the other suites (unrouted URL raises). Total is now 273 across six suites.
+- Paging and hard filters on top of the loop: `max_pages` walks the feed following the returned
+  offset (one page per round by default — every extra page is another signed request against a
+  risk-controlled endpoint), and `max_duration` / `min_views` / `max_per_author` hold items back
+  after the view detail arrives, as `filtered`, without burning watch budget. `has_more` without an
+  offset stops the walk instead of guessing parameters; a shape change should look like a short
+  round, not a wall of refusals.
+- 30 offline tests in `tests/bili_feed_offline_test.py` driving the loop through the same fake
+  network as the other suites (unrouted URL raises). Total is now 280 across six suites.
+- `ROADMAP.md` at the root: what the autonomous bet is, what comes after 1.6.0 (a `reflect` pass
+  that learns from outcomes, reading replies to the agent's own comments), and the list of things
+  this bundle will not do on purpose.
 - While updating the Tests section: the README listed `bili_live_offline_test.py` twice; the
   duplicate line is gone and the feed suite takes its place.
 

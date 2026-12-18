@@ -97,6 +97,12 @@ DEFAULT_CONFIG = {
     "max_watch": 5,
     "max_decisions": 10,
     "daily_comment_cap": 3,
+    # feed pulls one page per round unless asked otherwise; each extra page is one signed request
+    "max_pages": 1,
+    # 0 means "no filter" for the three below: duration cap (seconds), view floor, per-author cap
+    "max_duration": 0,
+    "min_views": 0,
+    "max_per_author": 0,
 }
 
 DEFAULT_STATE = {"seen": {}, "profile": {"keywords": {}, "authors": {}},
@@ -351,6 +357,38 @@ def flatten_feed(data: dict) -> list:
 # --------------------------------------------------------------------------- commands
 
 
+def fetch_feed(client: Client, config: dict) -> tuple[list, int]:
+    """Pull up to max_pages of the following feed, following the offset the answer carries.
+
+    Page 1 alone is the default: a second page is a second signed request against a risk-controlled
+    endpoint, and most rounds do not need it. has_more without an offset stops the walk — that is a
+    shape change, not a hint to guess parameters.
+    """
+    max_pages = max(1, int(config.get("max_pages", DEFAULT_CONFIG["max_pages"])))
+    rows: list = []
+    seen_bvids: set = set()
+    pages = 0
+    offset = None
+    for page in range(1, max_pages + 1):
+        params = {"timezone_offset": -480, "page": page, "features": "itemOpusStyle"}
+        if offset:
+            params["offset"] = offset
+        data = client.get(FEED_PATH, client.signed(params))
+        pages += 1
+        for row in flatten_feed(data):
+            if row["bvid"] not in seen_bvids:
+                seen_bvids.add(row["bvid"])
+                rows.append(row)
+        data = data or {}
+        if not data.get("has_more"):
+            break
+        offset = data.get("offset")
+        if not offset:
+            log("answer claims has_more but carries no offset; stopping at one page")
+            break
+    return rows, pages
+
+
 def cmd_run(args, client: Client, state: dict, config: dict) -> int:
     if not client.cookie.get("SESSDATA"):
         print("The following feed needs a logged-in cookie (SESSDATA). Run bili-login first and pass "
@@ -358,17 +396,17 @@ def cmd_run(args, client: Client, state: dict, config: dict) -> int:
         return EXIT_NEEDS
     profile = merged_profile(config, state)
     try:
-        data = client.get(FEED_PATH, client.signed({"timezone_offset": -480, "page": 1,
-                                                    "features": "itemOpusStyle"}))
+        rows, pages = fetch_feed(client, config)
     except RiskControl as error:
         print(f"Round aborted by risk control: {error}\n- do not re-run now; wait several minutes.")
         return EXIT_RISK
-    rows = flatten_feed(data)
     if not rows:
         print("Feed returned no parsable videos. An empty list can also mean a shape change or a "
               "silent risk answer; check `status` and retry once after a pause, not in a loop.")
     seen = state["seen"]
-    stats = {"total": len(rows), "fresh": 0, "watched": 0, "skipped_seen": 0, "below_min": 0}
+    stats = {"total": len(rows), "pages": pages, "fresh": 0, "watched": 0, "filtered": 0,
+             "skipped_seen": 0, "below_min": 0}
+    per_author: dict = {}
     decisions = []
     for row in rows:
         if row["bvid"] in seen:
@@ -381,6 +419,13 @@ def cmd_run(args, client: Client, state: dict, config: dict) -> int:
             record = {"bvid": row["bvid"], "title": row["title"], "author": row["author"],
                       "score": round(score, 3), "action": "skip", "why": reasons}
             seen[row["bvid"]] = {"ts": int(client.clock()), "action": "skip", "score": round(score, 3)}
+            decisions.append(record)
+            continue
+        author_cap = int(config.get("max_per_author", 0) or 0)
+        if author_cap and row["author"] and per_author.get(row["author"], 0) >= author_cap:
+            record = {"bvid": row["bvid"], "title": row["title"], "author": row["author"],
+                      "score": round(score, 3), "action": "defer",
+                      "why": reasons + [f"author cap ({author_cap}) reached this round"]}
             decisions.append(record)
             continue
         if stats["watched"] >= int(config.get("max_watch", DEFAULT_CONFIG["max_watch"])):
@@ -401,8 +446,28 @@ def cmd_run(args, client: Client, state: dict, config: dict) -> int:
                       "score": round(score, 3), "action": "error", "why": [str(error)[:120]]}
             decisions.append(record)
             continue
-        stats["watched"] += 1
         stat = detail.get("stat") or {}
+        why = list(reasons)
+        duration_cap = int(config.get("max_duration", 0) or 0)
+        view_floor = int(config.get("min_views", 0) or 0)
+        if duration_cap and (detail.get("duration") or 0) > duration_cap:
+            why.append(f"duration {detail.get('duration')}s over cap {duration_cap}s")
+        if view_floor and (stat.get("view") or 0) < view_floor:
+            why.append(f"views {stat.get('view')} below floor {view_floor}")
+        if len(why) > len(reasons):
+            # hard filter: a view request was spent to learn this, but it does not count as watched
+            stats["filtered"] += 1
+            record = {"bvid": row["bvid"], "title": detail.get("title", row["title"]),
+                      "author": (detail.get("owner") or {}).get("name", row["author"]),
+                      "score": round(score, 3), "action": "filtered", "why": why,
+                      "duration": detail.get("duration"), "views": stat.get("view")}
+            seen[row["bvid"]] = {"ts": int(client.clock()), "action": "filtered",
+                                 "score": round(score, 3)}
+            decisions.append(record)
+            continue
+        stats["watched"] += 1
+        if row["author"]:
+            per_author[row["author"]] = per_author.get(row["author"], 0) + 1
         record = {"bvid": row["bvid"],
                   "title": detail.get("title", row["title"]),
                   "author": (detail.get("owner") or {}).get("name", row["author"]),
@@ -426,7 +491,8 @@ def cmd_run(args, client: Client, state: dict, config: dict) -> int:
         print()
     else:
         print("# Feed round")
-        print(f"- items: {stats['total']}, fresh: {stats['fresh']}, watched: {stats['watched']}, "
+        print(f"- items: {stats['total']} over {stats['pages']} page(s), fresh: {stats['fresh']}, "
+              f"watched: {stats['watched']}, filtered: {stats['filtered']}, "
               f"already seen: {stats['skipped_seen']}, below threshold: {stats['below_min']}")
         print(f"- comment budget left today: {remaining_budget(state, config)}")
         print("\n## Decisions (watched first, then skips)")

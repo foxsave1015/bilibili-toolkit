@@ -23,8 +23,12 @@ python assets/bili-feed/scripts/bili_feed.py comment --bvid BV1x --message "..."
 
 State lives in `--state` (default `bili-feed-state.json`): videos already seen, learned weights,
 per-day send counts, the last 200 events. Config (`--config`, JSON) seeds keyword/author weights,
-`min_score`, `max_watch`, `max_decisions`, `daily_comment_cap` (default 3). Learned state overrides
-config seeds.
+`min_score`, `max_watch`, `max_decisions`, `daily_comment_cap` (default 3), `max_pages` (default 1 —
+each extra page is one more signed request against a risk-controlled endpoint), `max_duration`
+(seconds, 0 = off), `min_views` (0 = off), `max_per_author` (watch cap per uploader per round,
+0 = off). Learned state overrides config seeds. The three hard filters only apply after the item
+already scored above `min_score`: the view request gets spent, the item comes back as `filtered`
+(not `watched`), and it burns no watch budget.
 
 ## Read this first
 
@@ -48,7 +52,8 @@ config seeds.
 ## The contract with the agent
 
 `run` prints decisions ranked by score: `watched` (with views/likes/duration/desc excerpt),
-`skip`, `defer`, `error`. Read them, form an opinion, then either `learn` (adjust weights based on
+`filtered` (scored high but over a duration cap or under a view floor), `skip`, `defer`, `error`.
+Read them, form an opinion, then either `learn` (adjust weights based on
 what you actually thought of the watched videos) or `comment` (your own text, `--yes` to send).
 `status` tells you how much budget is left. A round where nothing deserved a comment is a good round.
 

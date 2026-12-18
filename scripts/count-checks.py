@@ -218,7 +218,8 @@ def main():
         print("\nfix the document, the CI step, or the script's SUITES list - but do not silence a check to forgive a lie.")
         sys.exit(1)
 
-    print(f"\nevery quoted total matches: {total} tests across {len(per_suite)} suites, {len(skills)} skills, and CI runs every test file on disk")
+    ran = sum(1 for _n, c, _o in rows if c)
+    print(f"\nevery quoted total matches: {total} tests across {ran} suites, {len(skills)} skills, and CI runs every test file on disk")
 
 
 if __name__ == "__main__":

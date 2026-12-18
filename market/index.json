@@ -49,8 +49,8 @@
         "zh": "B 站工具包"
       },
       "description": {
-        "en": "Bounded Bilibili reads plus explicit-approval writes (comment, like, coin, favorite). Third-party endpoints, real account risk: read DISCLAIMER.md.",
-        "zh": "有界 B 站读取 + 需显式确认的写操作(评论、点赞、投币、收藏)。第三方接口,有真实账号风险,见 DISCLAIMER.md。"
+        "en": "Bounded Bilibili reads plus explicit-approval writes (comment, like, coin, favorite), and an agent-run feed that watches, reflects and pages on its own. Third-party endpoints, real account risk: read DISCLAIMER.md.",
+        "zh": "有界 B 站读取 + 需显式确认的写操作（评论、点赞、投币、收藏），另有代理自主运行的信息流：观看、复盘、翻页。第三方接口，有真实账号风险，见 DISCLAIMER.md。"
       },
       "icon": "icons/dsh-bilibili-toolkit.svg",
       "author": "foxsave1015",
@@ -70,12 +70,12 @@
       },
       "versions": [
         {
-          "version": "1.5.1",
-          "publishTimestamp": 1797091581,
+          "version": "1.6.0",
+          "publishTimestamp": 1797607867,
           "source": {
             "type": "git",
             "url": "https://github.com/foxsave1015/bilibili-toolkit",
-            "commit": "01b208cc1e61a761095ba90f7c1176654e428cf2"
+            "commit": "df957d2337cf1aa0e64fba6eaa11223b013d58ba"
           },
           "engines": {
             "dsh": ">=0.2.0-rc.2"

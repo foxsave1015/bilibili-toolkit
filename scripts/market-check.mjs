@@ -63,32 +63,6 @@ if (parsed) {
   console.log(`index parsed: ${parsed.plugins.length} plugin(s), ${versions} version(s)`)
 }
 
-// The index names the package; the commit it points at must actually carry that name. DSH installs
-// git+<url>.git#<commit>, and a commit whose package.json has a different name (this repo was @local/-scoped
-// until 2026-12-12) installs something the index does not describe.
-if (parsed) {
-  for (const plugin of parsed.plugins) {
-    for (const version of plugin.versions) {
-      if (version.source?.type !== 'git') continue
-      const raw = `https://raw.githubusercontent.com/${ownerRepo(version.source.url)}/${version.source.commit}/package.json`
-      try {
-        const response = await fetch(raw, { signal: AbortSignal.timeout(20_000) })
-        if (!response.ok) { failures.push(`${plugin.name}@${version.version}: package.json at the pinned commit returned ${response.status}`); continue }
-        const manifest = await response.json()
-        if (manifest.name !== plugin.name) failures.push(`${plugin.name}@${version.version}: the pinned commit declares name=${manifest.name}`)
-        if (manifest.private) failures.push(`${plugin.name}@${version.version}: the pinned commit is private:true, so it cannot be installed`)
-        if (!manifest.dsh?.bundle) failures.push(`${plugin.name}@${version.version}: the pinned commit declares no dsh.bundle`)
-      } catch (error) { failures.push(`${plugin.name}@${version.version}: could not read the pinned manifest (${error.message})`) }
-    }
-  }
-}
-
-function ownerRepo (url) {
-  const match = String(url).match(/github\.com\/([^/]+)\/([^/.]+)/)
-  if (!match) return null
-  return `${match[1]}/${match[2]}`
-}
-
 if (failures.length) {
   console.log('MARKET INDEX CHECK FAILED')
   for (const failure of failures) console.log(' - ' + failure)

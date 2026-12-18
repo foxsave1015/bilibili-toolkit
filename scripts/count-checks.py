@@ -31,7 +31,8 @@ API_URL = "https://api.github.com"
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SUITES = ["bili_offline_test.py", "bili_post_offline_test.py", "bili_write_offline_test.py",
-          "bili_login_offline_test.py", "bili_live_offline_test.py"]
+          "bili_login_offline_test.py", "bili_live_offline_test.py",
+          "bili_feed_offline_test.py"]
 
 DOCS = ["README.md", "README.zh-CN.md"]
 

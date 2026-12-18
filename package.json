@@ -1,6 +1,6 @@
 {
   "name": "dsh-bilibili-toolkit",
-  "version": "1.5.2",
+  "version": "1.6.0",
   "description": "Bilibili toolkit for DSH agent sessions: bounded reads (video, danmaku, comments, search, transcripts) plus explicit-approval writes. Experimental; see DISCLAIMER.md.",
   "type": "module",
   "exports": {
@@ -28,7 +28,9 @@
     "docs/api-notes-login.md",
     "assets/bili-live/SKILL.md",
     "assets/bili-live/scripts/bili_live.py",
-    "docs/api-notes-live.md"
+    "docs/api-notes-live.md",
+    "assets/bili-feed/SKILL.md",
+    "assets/bili-feed/scripts/bili_feed.py"
   ],
   "dsh": {
     "bundle": {

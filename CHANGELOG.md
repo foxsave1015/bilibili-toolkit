@@ -2,6 +2,29 @@
 
 Notable changes to this bundle. Dates are ISO 8601.
 
+## [1.6.0] - 2026-12-18
+
+### Added
+- `bili-feed`, a sixth skill: the autonomous browsing loop. `run` pulls the following feed, scores
+  each video against an interest profile (config seeds + weights the agent has learned since, kept in
+  a state file), watches what passes and logs what happened. The calling agent reads the decision
+  list, decides what it actually thinks, then either `learn`s a weight or `comment`s — with its own
+  text, `--yes` to send, capped per day (default 3), read back after every send. The script keeps
+  the memory and the guardrails; the judgement lives on the caller side, and it never fabricates
+  comment text.
+- The guardrails that do not move: no cookie means no feed request (exit 4), risk-control answers
+  abort the whole round instead of retrying into a wider block, a captcha answer stops the run, an
+  accepted-but-invisible send reports exit 6 and still spends the day's budget.
+- 23 offline tests in `tests/bili_feed_offline_test.py` driving the loop through the same fake
+  network as the other suites (unrouted URL raises). Total is now 273 across six suites.
+- While updating the Tests section: the README listed `bili_live_offline_test.py` twice; the
+  duplicate line is gone and the feed suite takes its place.
+
+### Honest caveat
+- `x/polymer/web-dynamic/v1/feed/all` has never been called live from this repository. The item
+  shape follows the bilibili-API-collect transcription and `flatten_feed` is deliberately defensive:
+  a nesting change shows up as "no parsable videos", not a crash. First real-world use will tell.
+
 ## [1.5.2] - 2026-12-13
 
 ### Added

@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""Offline test suite for the autonomous feed loop (`assets/bili-feed/scripts/bili_feed.py`).
+
+No network, no account: the transport is always the fake one, so the round logic, scoring, state
+persistence, the daily cap, the captcha stop, the risk-control abort and the comment read-back are
+all exercised against canned payloads.
+
+Run through the combined suite (`python tests/bili_offline_test.py`) or on its own:
+    python tests/bili_feed_offline_test.py
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import bili_fake_net  # noqa: E402
+from bili_fake_net import FakeNetwork, Sleeper, load_script, nav, reply_feed, run, view  # noqa: E402
+
+FEED_SCRIPT = bili_fake_net.BUNDLE_DIR / "assets" / "bili-feed" / "scripts" / "bili_feed.py"
+bili_feed = load_script(FEED_SCRIPT, "bili_feed_client")
+
+EXIT_OK, EXIT_CONFIG, EXIT_API, EXIT_NEEDS = 0, 2, 3, 4
+EXIT_CAPTCHA, EXIT_UNVERIFIED, EXIT_RISK, EXIT_CAP = 5, 6, 8, 9
+
+NAV_PATH = "/x/web-interface/nav"
+FEED_PATH = "/x/polymer/web-dynamic/v1/feed/all"
+VIEW_PATH = "/x/web-interface/view"
+ADD_PATH = "/x/v2/reply/add"
+FLAT_PATH = "/x/v2/reply"
+
+COOKIE_TEXT = "SESSDATA=SECRETTOKENvalue1234567890; bili_jct=SECRETJCTvalue0987654321"
+
+
+def setUpModule():
+    bili_fake_net.block_network()
+    bili_fake_net.isolate_environment()
+
+
+def tearDownModule():
+    bili_fake_net.restore_environment()
+    bili_fake_net.restore_network()
+
+
+def archive_item(index: int, title: str, author: str = "某UP") -> dict:
+    bvid = f"BV1feed{index:04d}"
+    return {"modules": [{"module_dynamic": {
+        "major": {"archive": {"bvid": bvid, "title": title, "aid": 500 + index,
+                              "stat": {"view": f"{index}万"}}},
+        "desc": {"user": {"name": author}}}}]}
+
+
+def feed_page(titles) -> dict:
+    return {"code": 0, "message": "0", "data": {
+        "has_more": False, "offset": "0",
+        "items": [archive_item(index + 1, title) for index, title in enumerate(titles)]}}
+
+
+def cookie_file(directory: str) -> str:
+    path = os.path.join(directory, "cookie.txt")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(COOKIE_TEXT)
+    return path
+
+
+class FeedCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state = os.path.join(self.tmp.name, "state.json")
+        self.cookie = cookie_file(self.tmp.name)
+
+    def base_routes(self, titles=("AI 量化入门", "普通视频"), views=None):
+        net = FakeNetwork({NAV_PATH: nav(), FEED_PATH: feed_page(titles)})
+        net.route(VIEW_PATH, views if views is not None else view())
+        return net
+
+    def run_feed(self, net, argv):
+        return run(bili_feed, argv + ["--state", self.state],
+                   opener=net, sleeper=Sleeper(), clock=lambda: 1700000000)
+
+    def load_state(self):
+        with open(self.state, encoding="utf-8") as handle:
+            return json.load(handle)
+
+
+class TestRun(FeedCase):
+    def test_run_without_cookie_exits_needs(self):
+        net = self.base_routes()
+        result = run(bili_feed, ["run", "--state", self.state],
+                     opener=net, sleeper=Sleeper(), clock=lambda: 1700000000)
+        self.assertEqual(result.code, EXIT_NEEDS)
+        self.assertIn("SESSDATA", result.combined)
+        self.assertEqual(net.paths(), [], "no request may leave before the cookie check")
+
+    def test_run_watches_scored_and_skips_plain(self):
+        config_path = os.path.join(self.tmp.name, "cfg.json")
+        with open(config_path, "w", encoding="utf-8") as handle:
+            json.dump({"keywords": {"AI": 2.0, "量化": 1.0}}, handle)
+        net = self.base_routes()
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie, "--config", config_path,
+                                     "--format", "json"])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        payload = result.json()
+        by_bvid = {row["bvid"]: row for row in payload["decisions"]}
+        watched = [row for row in payload["decisions"] if row["action"] == "watched"]
+        # after watching, the record carries the view endpoint's title, not the feed snippet
+        self.assertEqual([row["title"] for row in watched], ["测试视频 title"])
+        self.assertEqual(watched[0]["bvid"], "BV1feed0001")
+        self.assertEqual(by_bvid["BV1feed0002"]["action"], "skip")
+        state = self.load_state()
+        self.assertEqual(state["seen"]["BV1feed0001"]["action"], "watched")
+        self.assertEqual(state["seen"]["BV1feed0002"]["action"], "skip")
+
+    def test_second_run_skips_seen(self):
+        net = self.base_routes()
+        self.run_feed(net, ["run", "--cookie-file", self.cookie])
+        views_before = net.exact_hits(VIEW_PATH)
+        net2 = self.base_routes()
+        result = self.run_feed(net2, ["run", "--cookie-file", self.cookie, "--format", "json"])
+        payload = result.json()
+        self.assertEqual(payload["stats"]["fresh"], 0)
+        self.assertTrue(all(row["action"] == "skip" for row in payload["decisions"]))
+
+    def test_watch_budget_defers_rest(self):
+        titles = ["AI 视频一", "AI 视频二", "AI 视频三"]
+        net = self.base_routes(titles)
+        config_path = os.path.join(self.tmp.name, "cfg.json")
+        with open(config_path, "w", encoding="utf-8") as handle:
+            json.dump({"keywords": {"AI": 2.0}, "min_score": 1.0, "max_watch": 2,
+                       "max_decisions": 10}, handle)
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie,
+                                     "--config", config_path, "--format", "json"])
+        payload = result.json()
+        actions = {row["action"] for row in payload["decisions"]}
+        self.assertIn("defer", actions)
+        self.assertEqual(payload["stats"]["watched"], 2)
+
+    def test_risk_on_feed_aborts_round(self):
+        net = FakeNetwork({NAV_PATH: nav(),
+                           FEED_PATH: {"code": -412, "message": "request blocked", "data": None}})
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie])
+        self.assertEqual(result.code, EXIT_RISK)
+        self.assertIn("cooling down", result.combined)
+        self.assertEqual(net.exact_hits(VIEW_PATH), 0, "abort means no further fetching")
+
+    def test_v_voucher_is_a_refusal_not_empty(self):
+        net = FakeNetwork({NAV_PATH: nav(),
+                           FEED_PATH: {"code": 0, "message": "0", "data": {"v_voucher": "voucher_x"}}})
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie])
+        self.assertEqual(result.code, EXIT_RISK)
+        self.assertIn("v_voucher", result.combined)
+
+    def test_missing_config_file_is_config_error(self):
+        net = self.base_routes()
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie,
+                                     "--config", os.path.join(self.tmp.name, "nope.json")])
+        self.assertEqual(result.code, EXIT_CONFIG)
+        self.assertEqual(net.paths(), [])
+
+    def test_bad_state_file_reports_not_json(self):
+        with open(self.state, "w", encoding="utf-8") as handle:
+            handle.write("this is not json")
+        net = self.base_routes()
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie])
+        self.assertEqual(result.code, EXIT_CONFIG)
+        self.assertIn("not valid JSON", result.combined)
+
+
+class TestLearnProfileStatus(FeedCase):
+    def test_learn_weight_and_bump(self):
+        net = FakeNetwork()
+        first = self.run_feed(net, ["learn", "--set", "量化=2.5"])
+        self.assertEqual(first.code, EXIT_OK, first.combined)
+        second = self.run_feed(net, ["learn", "--set", "量化", "--bump", "-0.5"])
+        self.assertEqual(second.code, EXIT_OK)
+        state = self.load_state()
+        self.assertEqual(state["profile"]["keywords"]["量化"], 2.0)
+
+    def test_learn_author_goes_to_author_table(self):
+        net = FakeNetwork()
+        result = self.run_feed(net, ["learn", "--set", "某UP=3", "--author"])
+        self.assertEqual(result.code, EXIT_OK)
+        state = self.load_state()
+        self.assertEqual(state["profile"]["authors"]["某UP"], 3.0)
+        self.assertEqual(state["profile"]["keywords"], {})
+
+    def test_learn_rejects_conflicting_and_missing_weight(self):
+        net = FakeNetwork()
+        conflict = self.run_feed(net, ["learn", "--set", "x=2", "--bump", "1"])
+        self.assertEqual(conflict.code, EXIT_CONFIG)
+        bare = self.run_feed(net, ["learn", "--set", "x"])
+        self.assertEqual(bare.code, EXIT_CONFIG)
+        self.assertFalse(os.path.exists(self.state), "a rejected learn must not save")
+
+    def test_profile_merges_config_seed_with_learned(self):
+        config_path = os.path.join(self.tmp.name, "cfg.json")
+        with open(config_path, "w", encoding="utf-8") as handle:
+            json.dump({"keywords": {"AI": 2.0, "量化": 1.5}}, handle)
+        net = FakeNetwork()
+        self.run_feed(net, ["learn", "--set", "AI=3.0", "--config", config_path])
+        result = self.run_feed(net, ["profile", "--config", config_path])
+        self.assertEqual(result.code, EXIT_OK)
+        self.assertIn("AI:+3", result.stdout)
+        self.assertIn("量化:+1.5", result.stdout)
+
+    def test_status_reports_budget(self):
+        net = FakeNetwork()
+        result = self.run_feed(net, ["status"])
+        self.assertEqual(result.code, EXIT_OK)
+        self.assertIn("budget left: 3", result.stdout)
+
+
+class TestComment(FeedCase):
+    def cookie_net(self, add=None, rows=None):
+        net = FakeNetwork({NAV_PATH: nav(), VIEW_PATH: view(aid=4321)})
+        net.route(ADD_PATH, add if add is not None else
+                  {"code": 0, "message": "0", "data": {"rpid": 777, "check": 1, "success": True}})
+        net.route(FLAT_PATH, reply_feed(rows if rows is not None else []))
+        return net
+
+    def test_dry_run_sends_nothing(self):
+        net = self.cookie_net()
+        result = self.run_feed(net, ["comment", "--bvid", "BV1x", "--message", "好家伙",
+                                     "--cookie-file", self.cookie])
+        self.assertEqual(result.code, EXIT_OK)
+        self.assertIn("DRY RUN", result.stdout)
+        self.assertEqual(net.exact_hits(ADD_PATH), 0)
+        self.assertFalse(os.path.exists(self.state), "a dry run must not touch the state file")
+
+    def test_real_send_without_cookie_refused(self):
+        net = self.cookie_net()
+        result = self.run_feed(net, ["comment", "--bvid", "BV1x", "--message", "好家伙", "--yes"])
+        self.assertEqual(result.code, EXIT_CONFIG)
+        self.assertIn("SESSDATA", result.combined)
+
+    def test_message_length_and_empty(self):
+        net = self.cookie_net()
+        long = self.run_feed(net, ["comment", "--bvid", "BV1x", "--message", "字" * 1001, "--yes"])
+        self.assertEqual(long.code, EXIT_CONFIG)
+        empty = self.run_feed(net, ["comment", "--bvid", "BV1x", "--message", "   ", "--yes"])
+        self.assertEqual(empty.code, EXIT_CONFIG)
+
+    def test_send_verified(self):
+        net = self.cookie_net(rows=[{"rpid": 777, "content": {"message": "好家伙"}}])
+        result = self.run_feed(net, ["comment", "--bvid", "BV1feed0001", "--message", "好家伙",
+                                     "--yes", "--cookie-file", self.cookie])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        self.assertIn("Verified", result.stdout)
+        state = self.load_state()
+        self.assertEqual(list(state["sends"].values()), [1])
+        self.assertEqual(state["seen"]["BV1feed0001"]["action"], "commented")
+
+    def test_send_not_visible_is_unverified(self):
+        net = self.cookie_net(rows=[])
+        result = self.run_feed(net, ["comment", "--bvid", "BV1feed0001", "--message", "好家伙",
+                                     "--yes", "--cookie-file", self.cookie])
+        self.assertEqual(result.code, EXIT_UNVERIFIED)
+        self.assertIn("NOT verified", result.stdout)
+        state = self.load_state()
+        self.assertEqual(list(state["sends"].values()), [1], "a shadowed send still spends budget")
+
+    def test_captcha_stops_run(self):
+        net = self.cookie_net(add={"code": 12015, "message": "need captcha", "data": None})
+        result = self.run_feed(net, ["comment", "--bvid", "BV1x", "--message", "好家伙",
+                                     "--yes", "--cookie-file", self.cookie])
+        self.assertEqual(result.code, EXIT_CAPTCHA)
+        self.assertIn("captcha", result.combined.lower())
+        self.assertEqual(net.exact_hits(FLAT_PATH), 0, "nothing was sent, nothing to read back")
+
+    def test_risk_on_send(self):
+        net = self.cookie_net(add={"code": -352, "message": "risk", "data": None})
+        result = self.run_feed(net, ["comment", "--bvid", "BV1x", "--message", "好家伙",
+                                     "--yes", "--cookie-file", self.cookie])
+        self.assertEqual(result.code, EXIT_RISK)
+
+    def test_daily_cap_blocks_before_request(self):
+        config_path = os.path.join(self.tmp.name, "cfg.json")
+        with open(config_path, "w", encoding="utf-8") as handle:
+            json.dump({"daily_comment_cap": 1}, handle)
+        net = self.cookie_net(rows=[{"rpid": 777, "content": {"message": "一条"}}])
+        first = self.run_feed(net, ["comment", "--bvid", "BV1feed0001", "--message", "一条",
+                                    "--yes", "--cookie-file", self.cookie, "--config", config_path])
+        self.assertEqual(first.code, EXIT_OK, first.combined)
+        before = len(net.calls)
+        second = self.run_feed(net, ["comment", "--bvid", "BV1feed0002", "--message", "又一条",
+                                     "--yes", "--cookie-file", self.cookie, "--config", config_path])
+        self.assertEqual(second.code, EXIT_CAP)
+        self.assertIn("cap", second.combined)
+        self.assertEqual(len(net.calls), before, "the cap must stop the run before any request")
+
+
+class TestTransportSeams(unittest.TestCase):
+    def test_client_sleep_floor(self):
+        net = FakeNetwork({NAV_PATH: nav()})
+        sleeper = Sleeper()
+        client = bili_feed.Client({"SESSDATA": "x"}, sleep=0.0, opener=net, sleeper=sleeper)
+        self.assertGreaterEqual(client.sleep, bili_feed.MIN_SLEEP)
+
+    def test_cookie_names_loaded_values_not_printed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = cookie_file(tmp)
+            captured = __import__("io").StringIO()
+            with __import__("contextlib").redirect_stderr(captured):
+                cookie = bili_feed.load_cookie(path)
+            self.assertEqual(sorted(cookie), ["SESSDATA", "bili_jct"])
+            for value in cookie.values():
+                self.assertNotIn(value, captured.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

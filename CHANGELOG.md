@@ -2,6 +2,26 @@
 
 Notable changes to this bundle. Dates are ISO 8601.
 
+## [1.6.1] - 2026-12-19
+
+### Fixed
+- `bili_login.py --cookie-file` could not read a **browser-exported Cookie header**. It parsed one pair per
+  line, so the single line `k=v; k=v; ...` became one pair whose value swallowed the rest of the line:
+  `SESSDATA` never entered the jar, and `status` printed "the platform reports this session is not logged in"
+  about a bug in our own reader. Confirmed against the live platform with the same string: parsed correctly it
+  answers `isLogin: true`. (Also confirmed: `/x/web-interface/nav` returns **412 Precondition Failed** when no
+  User-Agent is sent - the other half of why a script can look logged out.)
+- `bili-login` kept only five cookie names while `bili-read` keeps every pair, so the same pasted file behaved
+  differently per skill. Device fingerprints the platform expects alongside a session (`buvid3`, `buvid4`,
+  `buvid_fp`, `bili_ticket` and friends) are now stored and sent by both.
+
+### Added
+- `read_store` accepts the store this tool writes, a pasted header, a mix of both, and a leading BOM; values
+  containing `=` and `/` (base64 cookies) survive. A file with no recognised names, or without `SESSDATA`, now
+  raises a usage error naming the keys it needed instead of pretending the session is bad.
+- Seven tests for the parser shapes, two of them asserting the error text, one asserting that a device cookie
+  actually reaches the wire.
+
 ## [1.6.0] - 2026-12-18
 
 ### Added

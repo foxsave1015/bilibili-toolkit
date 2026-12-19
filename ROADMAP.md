@@ -1,7 +1,8 @@
 # Where this bundle is going
 
-Written 2026-12-18, from a machine whose proxy is currently dead, so some of "next" is "when the
-network lets me push". That is the honest state, not a joke.
+Written 2026-12-19, after 1.6.1 went out. The proxy on the writing machine stopped being an excuse
+somewhere around the second release; the network mostly works now, and what is left here is work, not
+connectivity.
 
 ## The bet this repo makes
 
@@ -13,25 +14,24 @@ other autonomous bits in the sibling repositories.
 
 ## Now
 
-1. Push `feat/bili-feed` and land it as 1.6.0. Everything on that branch is local-verified (42
-   offline tests in the feed suite) and blocked on nothing but connectivity.
-2. First real call of `x/polymer/web-dynamic/v1/feed/all`. The whole skill is transcribed from
-   upstream docs; nobody here has seen the live shape. Expect `flatten_feed` to need a patch — that
-   is why it is defensive by design. Whoever runs it first records what came back in
+1. ~~Push `feat/bili-feed` and land it as 1.6.0.~~ Done, and 1.6.1 right behind it: the login
+   `--cookie-file` reader was chewing browser-exported Cookie headers into one fake pair, so a good
+   session looked logged out and we blamed the platform. Fixed with a parser that handles the header
+   shape, a pasted store, a BOM, and values containing `=`; seven new tests, live-confirmed against
+   the nav endpoint.
+2. First real call of `x/polymer/web-dynamic/v1/feed/all`. Still open — the whole skill is transcribed
+   from upstream docs and nobody here has seen the live shape. Expect `flatten_feed` to need a patch;
+   that is why it is defensive by design. Whoever runs it first records what came back in
    `docs/api-notes.md` and ships the fix as a patch release.
 
 ## Next, in rough order
 
-- ~~**Auto-learn the profile instead of only accepting what the agent teaches it.**~~ Done on this
-  branch: `reflect` walks `seen`, promotes the profile hits behind commented videos, demotes hits
-  behind watched-but-never-mentioned ones after a cooldown, bounded to one step per pass and floored
-  at the config seed, with every move logged. The live question left is whether the outcome rules
-  are actually good signals — that needs a real account's weeks of data, not more test stubs.
-- ~~**Comment follow-through.** After posting, read the replies to your own comment.~~ Done on this
-  branch: `replies --bvid X --rpid Y` pages `/x/v2/reply/reply` up to `max_replies`, prints the thread,
-  logs the read, and posts nothing — no auto-response, because "reply to everything" is still a worse
-  judgement story than the agent deciding per thread. A mid-thread risk-control hit keeps the rows
-  already read and exits 8. What the agent *does* with an argument stays open, and that is the point.
+- **Agent-decision docs for comment follow-through.** `replies --bvid X --rpid Y` pages a thread and
+  logs the read, and posts nothing — deliberately: "reply to everything" is a worse judgement story
+  than the agent deciding per thread. Done in 1.6.0 is the plumbing; what is *open* is the guidance
+  layer — when a thread is worth a second message, when it is bait, when silence is the correct
+  move. That belongs in the skill docs, not in code, because it is exactly the part a script should
+  not pretend to decide.
 - **Multi-account later, not now.** The state file is single-identity. Nothing in the design blocks
   two fish tanks side by side; nothing has been tested with two either.
 

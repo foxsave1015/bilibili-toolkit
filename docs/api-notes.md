@@ -679,3 +679,27 @@ verified against live traffic.
     `x-bili-gaia-vtoken` interaction with write endpoints is not documented.
 16. Nothing here reflects Bilibili changes after the 2026-01 snapshot; the mirror itself warns
     "部分文档较旧，修改与更新没有跟进" (`README.md §参与贡献` caveats).
+
+## Following feed, first live measurement (2026-12-19)
+
+`x/polymer/web-dynamic/v1/feed/all`, WBI-signed, logged-in cookie, one page
+(`timezone_offset=-480&page=1&features=itemOpusStyle`). Everything above this line was
+transcribed from the upstream mirror; this section is what the endpoint actually returned.
+
+- `data.items[]` carries `id_str`, `type` (e.g. `DYNAMIC_TYPE_WORD`), `basic`, `visible`,
+  and `modules`. **`modules` is a dict keyed by module name** — `module_author`,
+  `module_dynamic`, `module_stat`, `module_interaction`, `module_more`, … — not a list.
+  Iterating it yields the string keys; the 1.6.1 parser died on exactly that.
+- The poster's name is `modules.module_author.name` (a plain string). The old
+  `module_dynamic.desc.user.name` path does not exist in the live answer; `module_dynamic.desc`
+  was `null` on the observed post.
+- `modules.module_dynamic.major` is a dict with a `type` string and one populated slot among
+  `archive`, `opus`, `draw`, `article`, `live`, …; the rest are `null`. A video post fills
+  `archive` (`bvid`, `title`, `aid`, `stat`); the observed text post filled `opus`
+  (`summary.text`, `rich_text_nodes`) and left `archive: null`.
+- Paging: `has_more` is a bool and `offset` a string, as the transcription said.
+- The observed page held one item, a text post. So the first live round exercised the
+  "no parsable videos" path, not the archive path; the archive path is pinned by the offline
+  suite using this same dict shape.
+- No risk-control answer on this call (`code 0`, no `v_voucher`). One call, one page; nothing
+  here establishes rate limits.

@@ -19,10 +19,12 @@ other autonomous bits in the sibling repositories.
    session looked logged out and we blamed the platform. Fixed with a parser that handles the header
    shape, a pasted store, a BOM, and values containing `=`; seven new tests, live-confirmed against
    the nav endpoint.
-2. First real call of `x/polymer/web-dynamic/v1/feed/all`. Still open — the whole skill is transcribed
-   from upstream docs and nobody here has seen the live shape. Expect `flatten_feed` to need a patch;
-   that is why it is defensive by design. Whoever runs it first records what came back in
-   `docs/api-notes.md` and ships the fix as a patch release.
+2. ~~First real call of `x/polymer/web-dynamic/v1/feed/all`.~~ Done in 1.6.2, and the prediction
+   held: `flatten_feed` crashed on the first live round because `modules` is a dict, not the list
+   the upstream transcription implied. The measured shape is in `docs/api-notes.md`, the parser
+   now reads it, and an opus-only page correctly reports "no parsable videos" instead of dying.
+   The account's first page happened to carry a single text post — so the live round also proved
+   the empty-feed path, which is the one a shape change would fake.
 
 ## Next, in rough order
 

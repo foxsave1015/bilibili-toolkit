@@ -2,6 +2,26 @@
 
 Notable changes to this bundle. Dates are ISO 8601.
 
+## [1.6.3] - 2026-12-19
+
+### Added
+- A decision guide in the `bili-feed` skill docs ("Deciding on a thread"): when a thread under your
+  own comment deserves one follow-up, when it is bait, and when silence is the correct move. The
+  plumbing (`replies`) shipped in 1.6.0; this is the judgement layer the roadmap kept open, written
+  as guidance rather than code because a script should not pretend to decide it.
+
+### Fixed
+- The shipped-files portability scan matched the local account name as a bare substring, so a
+  machine whose account is called `user` (or `admin`, or `test`) failed on the word inside
+  `user-agent` and ordinary prose. A reviewer's sandbox caught it: 298 of 299 green, the one red
+  being our scanner, not their checkout. The scan now matches whole tokens — a path segment like
+  `Users\user\` still trips it — and a regression test pins both sides. Suite totals move to 303.
+
+### Changed
+- The skill's "read this first" no longer claims the feed endpoint is untested. It was measured on
+  2026-12-19 — and crashed the parser once, see 1.6.2. The note now points at the recorded shape and
+  says plainly which endpoints are still transcription-only.
+
 ## [1.6.2] - 2026-12-19
 
 ### Fixed

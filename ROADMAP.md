@@ -28,12 +28,10 @@ other autonomous bits in the sibling repositories.
 
 ## Next, in rough order
 
-- **Agent-decision docs for comment follow-through.** `replies --bvid X --rpid Y` pages a thread and
-  logs the read, and posts nothing — deliberately: "reply to everything" is a worse judgement story
-  than the agent deciding per thread. Done in 1.6.0 is the plumbing; what is *open* is the guidance
-  layer — when a thread is worth a second message, when it is bait, when silence is the correct
-  move. That belongs in the skill docs, not in code, because it is exactly the part a script should
-  not pretend to decide.
+- ~~**Agent-decision docs for comment follow-through.**~~ Done in 1.6.3: the guidance lives in the
+  skill docs as a "Deciding on a thread" section — silence by default, one follow-up for real
+  questions, walk away from bait, two voices per thread max. Kept out of code on purpose; the script
+  still posts nothing on its own.
 - **Multi-account later, not now.** The state file is single-identity. Nothing in the design blocks
   two fish tanks side by side; nothing has been tested with two either.
 

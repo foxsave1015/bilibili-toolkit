@@ -997,13 +997,32 @@ class TestShippedFilesArePortable(unittest.TestCase):
             self.assertIsNone(re.search(r"/(?:home|Users)/[A-Za-z0-9_.-]+", text),
                               f"{rel} contains a home-directory path")
 
+    @staticmethod
+    def mentions_account_name(text, username):
+        """Whole-token match: a name like `user` occurs inside `user-agent` on every machine."""
+        return re.search(rf"(?<![A-Za-z0-9_.-]){re.escape(username)}(?![A-Za-z0-9_.-])",
+                         text, re.I) is not None
+
+    def test_account_name_scan_is_whole_token(self):
+        # Regression for a reviewer's sandbox (account `user`) where the old substring scan failed
+        # on the word "user" inside ordinary prose. A bare common word must not convict a file;
+        # the name as a path segment or a standalone token still must.
+        scan = TestShippedFilesArePortable.mentions_account_name
+        self.assertFalse(scan("sends a User-Agent header", "user"))
+        self.assertFalse(scan("multi-user setup", "user"))
+        self.assertFalse(scan("the superuser account", "admin"))
+        self.assertTrue(scan(r"path C:\Users\user\proj", "user"))
+        self.assertTrue(scan("signed off: user", "user"))
+        self.assertTrue(scan("/home/admin/.config", "admin"))
+
     def test_no_local_account_name(self):
         username = os.environ.get("USERNAME") or os.environ.get("USER") or ""
         if not username:
             self.skipTest("no account name in the environment to check against")
         for rel in self.SHIPPED:
             text = (bili_fake_net.REPO_ROOT / rel).read_text(encoding="utf-8")
-            self.assertNotIn(username, text, f"{rel} mentions the local account name")
+            self.assertFalse(self.mentions_account_name(text, username),
+                             f"{rel} mentions the local account name")
 
     def test_skill_frontmatter_matches_its_directory(self):
         for skill in ("bili-read", "bili-post"):

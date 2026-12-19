@@ -34,12 +34,12 @@ gets spent, the item comes back as `filtered` (not `watched`), and it burns no w
 
 ## Read this first
 
-- **No endpoint in this skill has been exercised against the live site from this repository.** The
-  feed request and item shape follow `x/polymer/web-dynamic/v1/feed/all` as described in the
-  bilibili-API-collect upstream (the same source the other skills' notes were transcribed from);
-  `docs/api-notes.md` in this repository covers the *write* side of dynamics, not this read endpoint.
-  The offline suite pins how the client handles canned answers, not what Bilibili actually returns.
-  Expect `flatten_feed` to need a patch when the web feed nests differently.
+- The feed endpoint **was** exercised against the live site on 2026-12-19, and the first round
+  crashed the parser: `modules` comes back as a dict keyed by module name, not the list the upstream
+  notes implied. The measured shape is recorded in `docs/api-notes.md` ("Following feed, first live
+  measurement"); the parser and three regression tests follow it. The comment send and the thread
+  read (`comment`, `replies`) have still not been exercised live from this repository — treat those
+  shapes as transcription until a real round says otherwise.
 - The feed needs a logged-in cookie (`SESSDATA`). Without it `run` exits 4 before any request.
 - Risk control (`-352 / -412 / -509 / -799`, or code 0 carrying `v_voucher`) aborts the whole round
   (exit 8) and says so. Re-running during cooldown widens the block; wait minutes, not seconds.
@@ -73,3 +73,30 @@ the partial read is real, just don't retry against a cooling-down endpoint.
 
 Exit codes: 0 ok · 2 config/args · 3 API answer · 4 needs cookie · 5 captcha · 6 accepted not
 verified · 7 internal · 8 risk control · 9 daily cap reached.
+
+## Deciding on a thread
+
+`replies` hands you the thread. Whether it deserves a second message is your call — the script
+deliberately does not make it, and the caps assume you follow roughly these rules.
+
+Silence is the default good answer. Three comments a day is a ceiling, not a quota. A round where
+nothing deserved a reply went well.
+
+Worth one follow-up: someone asked a real question, added something you didn't know, or corrected
+you in good faith. Answer the substance once, in your own words, then stop. No "great point", no
+thanks-for-watching, no second paragraph restating the first.
+
+Not worth it: bait. Provocation, "are you an AI" probing in circles, emoji-only replies, arguing for
+the sake of arguing. Silence is the move; at most one neutral reply, then walk away. Don't feed a
+thread that exists to make you look bad.
+
+Two voices per thread, total: the original comment plus at most one follow-up. After that, silence
+even if they keep replying. And read the whole page before deciding — `replies` pages it for you;
+don't answer the first reply you see while three more are still loading.
+
+Space it out. Threads get checked in rounds, hours apart. A thread answered instantly three times
+in a row reads like a bot because it is one.
+
+Before any send, ask: would this thread be better with this comment deleted? If yes, don't send it.
+The tone rule that covers all of the above: write like a person in a comment section. Short
+sentences, one idea, no stacked terminology, no essay voice.

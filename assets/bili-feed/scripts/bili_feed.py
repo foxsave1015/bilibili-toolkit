@@ -340,26 +340,31 @@ def score_of(title: str, author: str, profile: dict) -> tuple[float, list, list]
 def flatten_feed(data: dict) -> list:
     """Pull (bvid, title, author) triples out of a dynamic feed response.
 
-    The web feed nests items under modules[].major.archive, following
-    x/polymer/web-dynamic/v1/feed/all as described in the bilibili-API-collect upstream; this
-    repository has never called the endpoint live, so parsing is defensive and silently skips
-    items that do not carry an archive (a shape change shows up as "no parsable videos", not a crash).
+    Shape pinned against a live answer on 2026-12-19: `modules` is a dict keyed by module
+    name, the author sits in module_author.name, and a video post carries its archive under
+    module_dynamic.major.archive. The first live round crashed here because the old code
+    iterated `modules` as a list and called .get on the string keys; non-video posts (opus,
+    draw, ...) simply have major.archive null and are skipped, not crashed on.
     """
     rows = []
     for item in (data or {}).get("items") or []:
         if not isinstance(item, dict):
             continue
-        archive = None
-        for module in item.get("modules") or []:
-            major = (module or {}).get("module_dynamic", {}).get("major") or {}
-            archive = major.get("archive") or archive
-        author = ((item.get("modules") or [{}])[0].get("module_dynamic", {})
-                  .get("desc", {}).get("user", {}).get("name")
-                  or (item.get("source") or {}).get("user", {}).get("name", ""))
-        if archive and archive.get("bvid"):
+        modules = item.get("modules")
+        if not isinstance(modules, dict):
+            continue
+        dynamic = modules.get("module_dynamic")
+        dynamic = dynamic if isinstance(dynamic, dict) else {}
+        major = dynamic.get("major")
+        major = major if isinstance(major, dict) else {}
+        archive = major.get("archive")
+        author_mod = modules.get("module_author")
+        author_mod = author_mod if isinstance(author_mod, dict) else {}
+        author = author_mod.get("name") or ""
+        if isinstance(archive, dict) and archive.get("bvid"):
             rows.append({"bvid": archive["bvid"],
                          "title": archive.get("title", ""),
-                         "author": author or "",
+                         "author": author if isinstance(author, str) else "",
                          "aid": archive.get("aid")})
     return rows
 
@@ -411,8 +416,10 @@ def cmd_run(args, client: Client, state: dict, config: dict) -> int:
         print(f"Round aborted by risk control: {error}\n- do not re-run now; wait several minutes.")
         return EXIT_RISK
     if not rows:
+        # json mode keeps stdout parseable; the hint is for humans, so it rides stderr there
         print("Feed returned no parsable videos. An empty list can also mean a shape change or a "
-              "silent risk answer; check `status` and retry once after a pause, not in a loop.")
+              "silent risk answer; check `status` and retry once after a pause, not in a loop.",
+              file=sys.stderr if args.format == "json" else sys.stdout)
     seen = state["seen"]
     stats = {"total": len(rows), "pages": pages, "fresh": 0, "watched": 0, "filtered": 0,
              "skipped_seen": 0, "below_min": 0}

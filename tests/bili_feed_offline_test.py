@@ -51,10 +51,13 @@ def tearDownModule():
 
 def archive_item(index: int, title: str, author: str = "某UP") -> dict:
     bvid = f"BV1feed{index:04d}"
-    return {"modules": [{"module_dynamic": {
-        "major": {"archive": {"bvid": bvid, "title": title, "aid": 500 + index,
-                              "stat": {"view": f"{index}万"}}},
-        "desc": {"user": {"name": author}}}}]}
+    # live shape (2026-12-19): modules is a dict keyed by module name, author in module_author
+    return {"type": "DYNAMIC_TYPE_AV",
+            "modules": {"module_author": {"name": author},
+                        "module_dynamic": {
+                            "major": {"type": "MAJOR_TYPE_ARCHIVE",
+                                      "archive": {"bvid": bvid, "title": title, "aid": 500 + index,
+                                                  "stat": {"view": f"{index}万"}}}}}}
 
 
 def feed_page(titles) -> dict:
@@ -580,6 +583,52 @@ class TestReplies(FeedCase):
         self.assertIn("10 row(s) already read", result.combined)
         self.assertEqual(result.stdout.count("\n- user"), 10, "read rows are not thrown away")
         self.assertEqual(self.load_state()["log"][-1]["count"], 10)
+
+
+class TestLiveFeedShape(FeedCase):
+    """Regression for the 2026-12-19 live crash: modules is a dict, not a list.
+
+    The old parser iterated the dict's string keys and died on .get; an opus-only page
+    must read as "no videos", and a video mixed into text posts must still be found.
+    """
+
+    def test_opus_only_page_is_no_videos_not_crash(self):
+        opus = {"type": "DYNAMIC_TYPE_WORD",
+                "modules": {"module_author": {"name": "某UP"},
+                            "module_dynamic": {"major": {"type": "MAJOR_TYPE_OPUS",
+                                                         "archive": None,
+                                                         "opus": {"summary": {"text": "hi"}}}}}}
+        net = FakeNetwork({NAV_PATH: nav(),
+                           FEED_PATH: {"code": 0, "message": "0",
+                                       "data": {"has_more": False, "offset": "0", "items": [opus]}}})
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie, "--format", "json"])
+        self.assertEqual(result.code, EXIT_OK)
+        self.assertEqual(result.json()["stats"]["total"], 0)
+        self.assertEqual(net.exact_hits(VIEW_PATH), 0)
+
+    def test_video_between_text_posts_still_found(self):
+        opus = {"type": "DYNAMIC_TYPE_WORD",
+                "modules": {"module_author": {"name": "某UP"},
+                            "module_dynamic": {"major": {"archive": None}}}}
+        page = feed_page(["AI 视频"])
+        page["data"]["items"] = [opus, page["data"]["items"][0], opus]
+        net = FakeNetwork({NAV_PATH: nav(), FEED_PATH: page})
+        net.route(VIEW_PATH, view())
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie, "--format", "json"])
+        self.assertEqual(result.code, EXIT_OK)
+        payload = result.json()
+        self.assertEqual(payload["stats"]["total"], 1)
+        self.assertEqual(payload["decisions"][0]["bvid"], "BV1feed0001")
+        self.assertEqual(payload["decisions"][0]["author"], "某UP")
+
+    def test_string_modules_skipped_not_crash(self):
+        weird = {"type": "DYNAMIC_TYPE_AV", "modules": "not-a-dict"}
+        net = FakeNetwork({NAV_PATH: nav(),
+                           FEED_PATH: {"code": 0, "message": "0",
+                                       "data": {"has_more": False, "offset": "0", "items": [weird]}}})
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie, "--format", "json"])
+        self.assertEqual(result.code, EXIT_OK)
+        self.assertEqual(result.json()["stats"]["total"], 0)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,17 @@
 
 Notable changes to this bundle. Dates are ISO 8601.
 
+## [1.6.2] - 2026-12-19
+
+### Fixed
+- `bili-feed` crashed on its first live round. The parser iterated `modules` as a list, but the
+  live feed returns a dict keyed by module name — iterating it yields string keys, and `.get` on a
+  string is an AttributeError. Rewritten against the measured shape: author from
+  `module_author.name`, video from `module_dynamic.major.archive`; non-video posts (opus, draw, …)
+  have `archive: null` and are skipped, not crashed on. The live shape is recorded in
+  `docs/api-notes.md`, and three regression tests cover an opus-only page, a video mixed between
+  text posts, and a garbage `modules` value.
+
 ## [1.6.1] - 2026-12-19
 
 ### Fixed

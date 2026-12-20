@@ -32,6 +32,20 @@ each extra page is one more signed request against a risk-controlled endpoint), 
 The three hard filters only apply after the item already scored above `min_score`: the view request
 gets spent, the item comes back as `filtered` (not `watched`), and it burns no watch budget.
 
+A state file belongs to one account. When the cookie carries `DedeUserID`, the first run binds the
+file to that mid — confirmed live against `nav`, so a dead session cannot claim a file — and any
+other account's cookie against the same file is refused (exit 2) before a single request leaves.
+Running two accounts means two `--state` files, full stop:
+
+```sh
+python assets/bili-feed/scripts/bili_feed.py run --cookie-file cookies-a.txt --state tank-a.json
+python assets/bili-feed/scripts/bili_feed.py run --cookie-file cookies-b.txt --state tank-b.json
+```
+
+`status` prints the bound mid as its first line, so you can tell at a glance whose tank you are
+looking at. Cookies without `DedeUserID` (partial exports, offline runs) stay unbound and behave
+exactly as before.
+
 ## Read this first
 
 - The feed endpoint **was** exercised against the live site on 2026-12-19, and the first round

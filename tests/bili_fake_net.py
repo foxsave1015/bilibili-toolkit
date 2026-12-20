@@ -255,10 +255,14 @@ def url_error(reason: str = "Name or service not known") -> urllib.error.URLErro
 
 # --------------------------------------------------------------------------- canned payloads
 
-def nav(img_key: str = IMG_KEY, sub_key: str = SUB_KEY) -> dict:
-    return {"code": 0, "message": "0", "data": {"wbi_img": {
+def nav(img_key: str = IMG_KEY, sub_key: str = SUB_KEY,
+        is_login: bool = True, mid: int | None = None) -> dict:
+    data = {"isLogin": is_login, "wbi_img": {
         "img_url": f"https://i0.hdslb.com/bfs/face/{img_key}.png",
-        "sub_url": f"https://i0.hdslb.com/bfs/feedadmin/{sub_key}.jpg"}}}
+        "sub_url": f"https://i0.hdslb.com/bfs/feedadmin/{sub_key}.jpg"}}
+    if mid is not None:
+        data["mid"] = int(mid)
+    return {"code": 0, "message": "0", "data": data}
 
 
 def comment_row(index: int, likes: int = 0, replies: int = 0, message: str | None = None) -> dict:

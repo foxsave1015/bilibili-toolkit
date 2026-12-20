@@ -32,8 +32,11 @@ other autonomous bits in the sibling repositories.
   skill docs as a "Deciding on a thread" section — silence by default, one follow-up for real
   questions, walk away from bait, two voices per thread max. Kept out of code on purpose; the script
   still posts nothing on its own.
-- **Multi-account later, not now.** The state file is single-identity. Nothing in the design blocks
-  two fish tanks side by side; nothing has been tested with two either.
+- ~~**Multi-account later, not now.**~~ The binding shipped in 1.6.4: a state file binds to the
+  account whose cookie first wrote it (checked live against `nav` on that first run), and a second
+  account's cookie against the same file is refused before any request. One `--state` file per
+  account is now enforced, not just advised. Two tanks running side by side for a full day is still
+  untested — the guard exists, the endurance run does not.
 
 ## Deliberately not doing
 

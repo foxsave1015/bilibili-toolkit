@@ -2,6 +2,16 @@
 
 Notable changes to this bundle. Dates are ISO 8601.
 
+## [1.6.4] - 2026-12-20
+
+### Added
+- Account binding for `bili-feed` state files. The cookie's `DedeUserID` claims an account; the
+  first run confirms it against `nav` and writes the mid into the state file. A different account's
+  cookie against the same file is refused (exit 2) before any request — two fish tanks must not
+  share one budget and one memory. Legacy state files adopt the claim on their next run; cookies
+  without `DedeUserID` stay unbound, so offline runs and partial exports are untouched. `status`
+  now leads with the bound mid. Eight new offline tests; the feed suite moves to 53, total 311.
+
 ## [1.6.3] - 2026-12-19
 
 ### Added

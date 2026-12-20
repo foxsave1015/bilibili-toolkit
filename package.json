@@ -1,6 +1,6 @@
 {
   "name": "dsh-bilibili-toolkit",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "description": "Bilibili toolkit for DSH agent sessions: bounded reads (video, danmaku, comments, search, transcripts) plus explicit-approval writes. Experimental; see DISCLAIMER.md.",
   "type": "module",
   "exports": {

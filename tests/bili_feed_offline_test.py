@@ -631,5 +631,96 @@ class TestLiveFeedShape(FeedCase):
         self.assertEqual(result.json()["stats"]["total"], 0)
 
 
+class TestAccountBinding(FeedCase):
+    """One state file belongs to one account. Two accounts sharing a file would mix daily budgets
+    and interest memory; the binding refuses that instead of letting the second account inherit
+    the first one's history."""
+
+    MID_A = "3700000000000001"
+    MID_B = "3700000000000002"
+
+    def cookie_with_mid(self, mid):
+        path = os.path.join(self.tmp.name, f"cookie-{mid}.txt")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(f"{COOKIE_TEXT}; DedeUserID={mid}")
+        return path
+
+    def nav_net(self, mid, is_login=True):
+        return FakeNetwork({NAV_PATH: nav(is_login=is_login, mid=int(mid)),
+                            FEED_PATH: feed_page(("AI 视频",)), VIEW_PATH: view()})
+
+    def test_first_run_binds_state_to_cookie_mid(self):
+        net = self.nav_net(self.MID_A)
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie_with_mid(self.MID_A)])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        self.assertEqual(self.load_state()["identity"], {"mid": self.MID_A})
+        # one nav for the binding, one for the wbi keys the run itself needs
+        self.assertEqual(net.exact_hits(NAV_PATH), 2)
+
+    def test_bound_state_rejects_other_account(self):
+        net = self.nav_net(self.MID_A)
+        self.run_feed(net, ["run", "--cookie-file", self.cookie_with_mid(self.MID_A)])
+        other = self.nav_net(self.MID_B)
+        result = self.run_feed(other, ["run", "--cookie-file", self.cookie_with_mid(self.MID_B)])
+        self.assertEqual(result.code, EXIT_CONFIG)
+        self.assertIn(f"belongs to mid {self.MID_A}", result.combined)
+        self.assertIn("separate --state", result.combined)
+        self.assertEqual(other.paths(), [], "the refusal must happen before any traffic")
+        self.assertEqual(self.load_state()["identity"], {"mid": self.MID_A})
+
+    def test_legacy_state_adopts_claim_and_verifies_live(self):
+        with open(self.state, "w", encoding="utf-8") as handle:
+            json.dump({"seen": {"BV1old": {"action": "watched"}}, "profile": {},
+                       "sends": {}, "log": []}, handle)
+        net = self.nav_net(self.MID_A)
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie_with_mid(self.MID_A)])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        state = self.load_state()
+        self.assertEqual(state["identity"], {"mid": self.MID_A})
+        self.assertIn("BV1old", state["seen"], "adopting must not wipe the account's history")
+        self.assertEqual(net.exact_hits(NAV_PATH), 2)  # binding + wbi keys
+
+    def test_dead_session_refuses_binding(self):
+        net = self.nav_net(self.MID_A, is_login=False)
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie_with_mid(self.MID_A)])
+        self.assertEqual(result.code, EXIT_CONFIG)
+        self.assertIn("not logged in", result.combined)
+        self.assertFalse(os.path.exists(self.state), "a refused bind must not create the state file")
+
+    def test_nav_disagreeing_with_cookie_refuses_binding(self):
+        net = FakeNetwork({NAV_PATH: nav(mid=int(self.MID_B)),
+                           FEED_PATH: feed_page(("x",)), VIEW_PATH: view()})
+        result = self.run_feed(net, ["run", "--cookie-file", self.cookie_with_mid(self.MID_A)])
+        self.assertEqual(result.code, EXIT_CONFIG)
+        self.assertIn("disagree", result.combined)
+        self.assertFalse(os.path.exists(self.state))
+
+    def test_cookie_without_mid_stays_unbound(self):
+        net = self.base_routes()
+        result = self.run_feed(net, ["status", "--cookie-file", self.cookie])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        self.assertIn("account: unbound", result.stdout)
+        self.assertEqual(net.exact_hits(NAV_PATH), 0, "no claim, no extra request")
+
+    def test_garbage_dedeuserid_is_not_a_claim(self):
+        path = os.path.join(self.tmp.name, "cookie-garbage.txt")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(f"{COOKIE_TEXT}; DedeUserID=not-a-number")
+        net = self.base_routes()
+        result = self.run_feed(net, ["status", "--cookie-file", path])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        self.assertIn("account: unbound", result.stdout)
+        self.assertEqual(net.exact_hits(NAV_PATH), 0)
+
+    def test_status_reports_bound_mid(self):
+        net = self.nav_net(self.MID_A)
+        self.run_feed(net, ["run", "--cookie-file", self.cookie_with_mid(self.MID_A)])
+        net2 = self.nav_net(self.MID_A)
+        result = self.run_feed(net2, ["status", "--cookie-file", self.cookie_with_mid(self.MID_A)])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        self.assertIn(f"account: mid {self.MID_A}", result.stdout)
+        self.assertEqual(net2.exact_hits(NAV_PATH), 0, "a bound state needs no re-check")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

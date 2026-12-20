@@ -113,7 +113,7 @@ DEFAULT_CONFIG = {
 }
 
 DEFAULT_STATE = {"seen": {}, "profile": {"keywords": {}, "authors": {}},
-                 "sends": {}, "log": []}
+                 "sends": {}, "log": [], "identity": None}
 
 
 class FeedError(Exception):
@@ -303,6 +303,37 @@ def write_json(path: str, value: dict) -> None:
         json.dump(value, handle, ensure_ascii=False, indent=1, sort_keys=True)
         handle.write("\n")
     os.replace(tmp, path)
+
+
+def cookie_mid(cookie: dict) -> str | None:
+    """DedeUserID is the account's own declaration of its mid; no network needed to read it."""
+    raw = str(cookie.get("DedeUserID", "")).strip()
+    return raw if raw.isdigit() and int(raw) > 0 else None
+
+
+def bind_identity(client: Client, state: dict, cookie: dict, state_path: str) -> None:
+    """A state file belongs to one account. Mixing two budgets or two memories in one file
+    is exactly the multi-account failure this refuses; run each account with its own --state."""
+    mid = cookie_mid(cookie)
+    if mid is None:
+        return  # no identity claim in the cookie (offline runs, partial exports): nothing to bind
+    bound = state.get("identity")
+    if bound is None:
+        # legacy state files predate the field; adopt the cookie's claim, then confirm it live
+        data = client.get(NAV_PATH, allow=(0, -101)) or {}
+        if not data.get("isLogin"):
+            raise FeedError("cookie claims an account but nav says it is not logged in; "
+                            "refusing to bind this state file to a dead session", EXIT_CONFIG)
+        live = str(data.get("mid") or "")
+        if live and live != mid:
+            raise FeedError(f"cookie says mid {mid} but nav answers {live}; "
+                            "the session and the cookie disagree", EXIT_CONFIG)
+        state["identity"] = {"mid": mid}
+        log(f"state bound to mid {mid} (first run with this cookie)")
+    elif str(bound.get("mid")) != mid:
+        raise FeedError(f"state file {state_path} belongs to mid {bound.get('mid')}, "
+                        f"cookie is mid {mid}; use a separate --state file per account",
+                        EXIT_CONFIG)
 
 
 def merged_profile(config: dict, state: dict) -> dict:
@@ -782,6 +813,8 @@ def cmd_replies(args, client: Client, state: dict, config: dict) -> int:
 
 def cmd_status(args, client: Client, state: dict, config: dict) -> int:
     print("# Status")
+    identity = state.get("identity")
+    print(f"- account: mid {identity['mid']}" if identity else "- account: unbound (no identity in state)")
     print(f"- seen videos: {len(state.get('seen', {}))} "
           f"(watched: {sum(1 for v in state.get('seen', {}).values() if v.get('action') == 'watched')}, "
           f"commented: {sum(1 for v in state.get('seen', {}).values() if v.get('action') == 'commented')})")
@@ -845,6 +878,11 @@ def main(argv: list, opener=None, sleeper=None, clock=None) -> int:
         return error.exit_code
     client = Client(cookie, sleep=args.sleep, opener=opener, sleeper=sleeper,
                     clock=clock or time.time)
+    try:
+        bind_identity(client, state, cookie, args.state)
+    except FeedError as error:
+        log(f"error: {error} (exit {error.exit_code})")
+        return error.exit_code
     try:
         if args.command == "comment":
             if not args.bvid:

@@ -13,8 +13,9 @@
 
 Every parameter name, endpoint and error code here is transcribed from
 `docs/api-notes.md`, which in turn cites `pskdje/bilibili-API-collect@master` (a snapshot of the
-upstream documentation taken down in 2026-01). **Nothing in this file has been run against the live
-site from this repository**: there is no account here. Treat the write paths as unverified.
+upstream documentation taken down in 2026-01). The comment, favourites and read-back paths were exercised
+against the live site on 2026-12-20 with the operator's own account; dm, sign and coin remain
+transcription-only.
 
 Exit codes (also the contract in SKILL.md):
     0 success, or a successful dry run
@@ -32,8 +33,10 @@ Standard library only. Cookie values, csrf tokens and msg_key are never printed.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -78,6 +81,27 @@ USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHT
               "Chrome/124.0.0.0 Safari/537.36")
 SECRET_KEYS = ("csrf", "csrf_token", "bili_jct", "SESSDATA", "access_key", "msg_key", "v_voucher",
                "gaia_vtoken", "w_rid", "wts")
+
+# WBI mixin table, same 64 entries bili-read ships (bilibili-API-collect docs/misc/sign/wbi.md).
+# Duplicated on purpose: each asset stays copy-runnable on its own, no import across assets.
+MIXIN_KEY_TAB = [
+    46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49,
+    33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40,
+    61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11,
+    36, 20, 34, 44, 52,
+]
+
+
+def sign_params(params: dict, mixin: str, wts: int) -> dict:
+    """Deterministic half of the WBI scheme: sorted, filtered, percent-encoded, then md5.
+    Same function bili-read ships; pinned against its output by a cross-check in the suite."""
+    payload = dict(params)
+    payload["wts"] = wts
+    clean = {key: value for key, value in payload.items() if key != "rid"}
+    clean = {key: re.sub(r"[!'()*]", "", str(value)) for key, value in clean.items()}
+    text = urllib.parse.urlencode(dict(sorted(clean.items())), quote_via=urllib.parse.quote)
+    payload["w_rid"] = hashlib.md5((text + mixin).encode("utf-8")).hexdigest()
+    return payload
 
 
 class WriteError(Exception):
@@ -162,6 +186,7 @@ class Client:
         self.opener = opener or urllib.request.urlopen
         self.clock = clock
         self.aborted: str | None = None
+        self._wbi_keys: tuple[str, str] | None = None
 
     def _headers(self, base: str, referer: str | None) -> dict:
         pairs = "; ".join(f"{k}={v}" for k, v in self.cookie.items())
@@ -185,6 +210,28 @@ class Client:
         request = urllib.request.Request(url, headers=self._headers(base, None), method="GET")
         return self._send(request, path, 0.0)
 
+    def wbi_keys(self) -> tuple[str, str]:
+        if self._wbi_keys is None:
+            # nav answers -101 for an anonymous caller but still publishes the rotating keys.
+            payload = self.get(API, "/x/web-interface/nav", {}, "wbi-keys")
+            image = (payload.get("data") or {}).get("wbi_img") or {}
+            keys = (image.get("img_url", "").rsplit("/", 1)[-1].split(".", 1)[0],
+                    image.get("sub_url", "").rsplit("/", 1)[-1].split(".", 1)[0])
+            if not all(keys):
+                raise WriteError("nav carried no wbi_img URLs; the rotating keys could not be derived",
+                                 EXIT_REQUEST)
+            self._wbi_keys = keys
+        return self._wbi_keys
+
+    def signed(self, params: dict) -> dict:
+        """Append wts and w_rid per the WBI scheme. Keys rotate, so fetch once per run."""
+        img_key, sub_key = self.wbi_keys()
+        raw = img_key + sub_key
+        if len(raw) < max(MIXIN_KEY_TAB) + 1:
+            raise WriteError(f"WBI keys too short ({len(raw)} chars); cannot build a mixin key", EXIT_REQUEST)
+        mixin = "".join(raw[index] for index in MIXIN_KEY_TAB)[:32]
+        return sign_params(params, mixin, wts=int(time.time()))
+
     def _send(self, request, path: str, waited: float) -> dict:
         try:
             response = self.opener(request, timeout=20)
@@ -204,6 +251,15 @@ class Client:
         if code in RISK_CODES:
             self.aborted = f"code {code}"
             raise WriteError(f"{path}: {RISK_CODES[code]}; aborting the run rather than retrying", EXIT_RISK)
+        # A rejected WBI signature comes back as code 0 plus a v_voucher challenge, not an error
+        # code (bili-read learned this the hard way). Reading it as success is how a block gets
+        # misreported as an empty result.
+        data = body.get("data")
+        voucher = body.get("v_voucher") or (data.get("v_voucher") if isinstance(data, dict) else None)
+        if voucher:
+            self.aborted = "v_voucher challenge"
+            raise WriteError(f"{path}: code 0 with a v_voucher challenge - the signature was rejected "
+                             "or a device fingerprint is expected; treating it as risk control", EXIT_RISK)
         if code in CAPTCHA_CODES or (isinstance(body.get("data"), dict) and body["data"].get("need_captcha")):
             raise WriteError(f"{path}: captcha required - finish this in a browser; this tool will not solve it", EXIT_CAPTCHA)
         if code in CREDIT_CODES:
@@ -255,10 +311,34 @@ def resolve_bvid(client: Client, args, do_send: bool = True):
     return int(data["aid"])
 
 
-def read_back_comment(client: Client, aid: int, rpid: str) -> bool:
-    body = client.get(API, REPLY_READ[0], {"type": 1, "oid": aid, "mode": 3, "next": 0}, "reply-read")
-    replies = (body.get("data") or {}).get("replies") or []
-    return any(str(item.get("rpid")) == str(rpid) for item in replies)
+def read_back_comment(client: Client, aid: int, rpid: str) -> tuple[bool, str]:
+    """Locate the new rpid in the comment feeds; returns (found, note).
+
+    The live check on 2026-12-20 found the unsigned hot feed answering -352 while the WBI-signed
+    feed served the comment, so the signed channel goes first and the unsigned ones are fallbacks.
+    A risk code aborts the whole chain; a plain refusal (-403, a nav that carries no keys) only
+    skips to the next feed.
+    """
+    base = {"type": 1, "oid": aid, "mode": 2}
+    channels = (
+        ("x/v2/reply/wbi/main", "/x/v2/reply/wbi/main", lambda: client.signed(base)),
+        ("x/v2/reply/main", REPLY_READ[0], lambda: dict(base, next=0)),
+        ("x/v2/reply (flat)", "/x/v2/reply", lambda: {"type": 1, "oid": aid, "pn": 1, "ps": 49, "sort": 2}),
+    )
+    failures = []
+    for label, path, build in channels:
+        try:
+            body = client.get(API, path, build(), "reply-read")
+        except WriteError as exc:
+            if client.aborted:
+                raise  # risk control ends the run; do not probe the sibling feeds
+            failures.append(f"{label}: {exc}")
+            continue
+        replies = (body.get("data") or {}).get("replies") or []
+        if any(str(item.get("rpid")) == str(rpid) for item in replies):
+            return True, label
+        failures.append(f"{label}: {len(replies)} replies, none with rpid={rpid}")
+    return False, "; ".join(failures)
 
 
 def cmd_comment(client: Client, cookie: dict, args, do_send: bool) -> int:
@@ -279,8 +359,10 @@ def _verify_comment(client: Client, aid: int, args) -> tuple[bool, str]:
     rpid = str(((body.get("data") or {}).get("rpid")) or "")
     if not rpid:
         return False, "the server returned no rpid, so the comment cannot be located"
-    found = read_back_comment(client, aid, rpid)
-    return found, f"rpid={rpid} {'is visible' if found else 'is NOT visible in the reply feed'}"
+    found, note = read_back_comment(client, aid, rpid)
+    if found:
+        return True, f"rpid={rpid} is visible in {note}"
+    return False, f"rpid={rpid} is NOT visible: {note}"
 
 
 def perform(client: Client, base: str, endpoint: tuple[str, str], body: dict, operation: str, do_send: bool,
@@ -301,6 +383,8 @@ def perform(client: Client, base: str, endpoint: tuple[str, str], body: dict, op
         try:
             ok, note = verify()
         except WriteError as exc:
+            if exc.exit_code in (EXIT_RISK, EXIT_CAPTCHA):
+                raise  # a risk stop during read-back is still a risk stop, not "unverified"
             print(f"read-back : could not verify ({exc})")
             return EXIT_UNVERIFIED
         print(f"read-back : {note}")
@@ -351,18 +435,22 @@ def cmd_fav(client: Client, cookie: dict, args, do_send: bool) -> int:
         if not mid:
             raise WriteError("cookie file has no DedeUserID, needed to list your folders", EXIT_COOKIE)
         payload = client.get(API, FAV_FOLDERS[0], {"up_mid": mid, "type": 2}, "list-folders")
-        for folder in ((payload.get("data") or {}).get("lists") or []):
+        # The live response carries data.list (checked 2026-12-20). Reading "lists" printed nothing
+        # here and silently broke the default-folder lookup below.
+        for folder in ((payload.get("data") or {}).get("list") or []):
             attr = int(folder.get("attr") or 0)
             print(f"folder mlid={folder.get('id')} title={folder.get('title')!r} "
                   f"private={'yes' if attr & 1 else 'no'} default={'yes' if not attr & 2 else 'no'}")
         return EXIT_OK
     aid = resolve_bvid(client, args, do_send)
-    folders = args.folder or ([str(((cookie.get('DedeUserID') and 0) or 0))] if not args.folder else [])
+    folders = args.folder or ["<default folder mlid, read at send time>"]
     # With no explicit folder the web client writes to the default folder, whose mlid must be read first.
     if not args.folder and do_send:
         mid = cookie.get("DedeUserID")
+        if not mid:
+            raise WriteError("cookie file has no DedeUserID, needed to find your default folder", EXIT_COOKIE)
         payload = client.get(API, FAV_FOLDERS[0], {"up_mid": mid, "type": 2, "rid": aid}, "list-folders")
-        chosen = [f for f in ((payload.get("data") or {}).get("lists") or []) if not int(f.get("attr") or 0) & 2]
+        chosen = [f for f in ((payload.get("data") or {}).get("list") or []) if not int(f.get("attr") or 0) & 2]
         if not chosen:
             raise WriteError("no default (non-private) folder was found; pass --folder <mlid>", EXIT_COOKIE)
         folders = [str(chosen[0]["id"])]

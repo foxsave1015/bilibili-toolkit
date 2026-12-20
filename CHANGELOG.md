@@ -2,6 +2,34 @@
 
 Notable changes to this bundle. Dates are ISO 8601.
 
+## [1.6.5] - 2026-12-20
+
+### Fixed
+- `fav` read the folder list from `data.lists`, but the live `list-all` response carries `data.list`.
+  `--list-folders` printed nothing and the default-folder lookup always refused with "no default
+  folder". Caught by the first live favourites run (2026-12-20, operator's own account); the
+  transcription in `docs/api-notes.md` had the field right all along — the code did not follow it.
+- Comment read-back only tried the unsigned hot feed (`x/v2/reply/main`), which answered `-352` on
+  the live check while the WBI-signed feed served the comment. The read-back now walks the same
+  chain `bili-read` uses: signed `reply/wbi/main` first, unsigned `reply/main` second, flat
+  `reply` last. A plain refusal (-403, nav without keys) falls through to the next feed; a risk
+  code or a `v_voucher` challenge stops the whole run instead of probing siblings, and is no longer
+  downgraded to exit 6 by the verify wrapper.
+
+### Added
+- WBI signing in `bili-write` (`sign_params`, mixin table, nav key derivation), duplicated from
+  `bili-read` on purpose so each asset stays copy-runnable; a cross-check test pins the two
+  implementations to identical output.
+- `v_voucher` detection: a code-0 response carrying a challenge is treated as risk control, the
+  same lesson `bili-read` learned in 1.6.x.
+- 21 offline tests: folder-list shape (live field, default-folder choice, all-private refusal),
+  the read-back chain (signed-first, fallbacks, risk stop, voucher, all-feeds-miss), and the
+  signing cross-check. The write suite moves 30 → 51, total 312 → 323.
+
+### Changed
+- The write skill and script header no longer claim nothing was ever run live: comment, favourites
+  and read-back were exercised on 2026-12-20; `dm`, `sign` and `coin` remain transcription-only.
+
 ## [1.6.4] - 2026-12-20
 
 ### Added

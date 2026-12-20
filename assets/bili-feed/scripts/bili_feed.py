@@ -879,7 +879,12 @@ def main(argv: list, opener=None, sleeper=None, clock=None) -> int:
     client = Client(cookie, sleep=args.sleep, opener=opener, sleeper=sleeper,
                     clock=clock or time.time)
     try:
+        before = state.get("identity")
         bind_identity(client, state, cookie, args.state)
+        if state.get("identity") is not before:
+            # persist the bind now: status/profile never write state, and a crash later
+            # must not leave the file unbound after nav already confirmed the account
+            write_json(args.state, state)
     except FeedError as error:
         log(f"error: {error} (exit {error.exit_code})")
         return error.exit_code

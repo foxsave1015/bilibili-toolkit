@@ -721,6 +721,18 @@ class TestAccountBinding(FeedCase):
         self.assertIn(f"account: mid {self.MID_A}", result.stdout)
         self.assertEqual(net2.exact_hits(NAV_PATH), 0, "a bound state needs no re-check")
 
+    def test_status_alone_persists_the_first_bind(self):
+        # caught live: status never writes state, so the bind used to evaporate with the process
+        net = self.nav_net(self.MID_A)
+        result = self.run_feed(net, ["status", "--cookie-file", self.cookie_with_mid(self.MID_A)])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        self.assertIn(f"account: mid {self.MID_A}", result.stdout)
+        self.assertEqual(self.load_state()["identity"], {"mid": self.MID_A})
+        other = self.nav_net(self.MID_B)
+        refused = self.run_feed(other, ["status", "--cookie-file", self.cookie_with_mid(self.MID_B)])
+        self.assertEqual(refused.code, EXIT_CONFIG)
+        self.assertEqual(other.paths(), [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

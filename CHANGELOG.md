@@ -10,7 +10,9 @@ Notable changes to this bundle. Dates are ISO 8601.
   cookie against the same file is refused (exit 2) before any request — two fish tanks must not
   share one budget and one memory. Legacy state files adopt the claim on their next run; cookies
   without `DedeUserID` stay unbound, so offline runs and partial exports are untouched. `status`
-  now leads with the bound mid. Eight new offline tests; the feed suite moves to 53, total 311.
+  now leads with the bound mid. The bind is written to disk the moment it happens — `status` and
+  `profile` never write state themselves, and the first live two-account check caught the bind
+  evaporating with the process. Nine new offline tests; the feed suite moves to 54, total 312.
 
 ## [1.6.3] - 2026-12-19
 

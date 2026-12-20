@@ -345,6 +345,11 @@ write "其他有待补充". Codes: `0`, `-400`. Private folders of others need l
 takes no `csrf` for reads. Related: `x/v3/fav/folder/add|edit|del` (`docs/fav/action.md`, `csrf`
 required, `cover` URL is itself moderated), `x/v2/fav/video/favoured?aid=` → `data.favoured`.
 
+Live check 2026-12-20 (operator account, 18 folders): the response carries `data.list` exactly as
+transcribed above — the write client once read `lists` and silently saw nothing, fixed in 1.6.5.
+The default folder had `attr=0`; `favoured` read-back confirmed an add even though `deal` answered
+`success_num=0`, so the read-back, not the write response, is the truth.
+
 ## 7. Private messages
 
 ### Send

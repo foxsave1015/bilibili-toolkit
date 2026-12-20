@@ -29,10 +29,13 @@ the tool tells you which one is missing rather than printing what it found.
 - This automates interactions on a real account. That is outside what Bilibili's terms permit; expect
   rate limits, captcha, or account restrictions. Use an account you can afford to lose. See
   [DISCLAIMER.md](../../DISCLAIMER.md).
-- **Nothing here has been executed against the live site from this repository.** There is no account
-  in this environment. The endpoints, parameter names and error codes are transcribed from community
-  documentation (`docs/api-notes.md`, citing `pskdje/bilibili-API-collect@master`, a snapshot of the
-  upstream docs taken down in 2026-01). The offline suite proves the client *classifies and paces
+- **Comment, favourites and their read-backs were exercised live on 2026-12-20** with the operator's
+  own account: a comment posted and read back through the WBI-signed feed, a video added to the
+  default folder and confirmed via `favoured`. That run also caught two real bugs (the folder list
+  field, the unsigned read-back channel), fixed in 1.6.5. `dm`, `sign` and `coin` remain
+  transcription-only: endpoints, parameter names and error codes come from community documentation
+  (`docs/api-notes.md`, citing `pskdje/bilibili-API-collect@master`, a snapshot of the upstream docs
+  taken down in 2026-01). For those, the offline suite proves the client *classifies and paces
   correctly*; it does not prove the platform accepts the request.
 - If a call returns something unexpected, that is a documentation gap, not something to brute force.
   Report the code; do not loop.
@@ -44,7 +47,7 @@ the tool tells you which one is missing rather than printing what it found.
 | The platform asks for a captcha (`12015`, `need_captcha`) | Stops with exit 5 and says to finish it in a browser. It does not attempt to solve or bypass verification. |
 | Risk control (`-352`, `-412`, `-509`, `-799`) | Stops the whole run with exit 8. Retrying makes these worse. |
 | Pacing | A per-operation floor taken from the docs (comment 30 s, dynamic 20 s, like/coin/fav 3 s …) shared with a per-host bucket. `--min-interval` overrides it only if you insist. |
-| Read-back | After a write, the tool re-reads state (`archive/coins`, `fav/video/favoured`, the reply feed) and reports **exit 6** if the change is not visible. `code 0` is not treated as proof. |
+| Read-back | After a write, the tool re-reads state (`archive/coins`, `fav/video/favoured`, the reply feeds) and reports **exit 6** if the change is not visible. Comments are looked up in the WBI-signed feed first, then the unsigned hot feed, then the flat feed — the live check found the unsigned one answering `-352` while the signed one served the comment. A risk code anywhere in the chain stops the run (exit 8); it is never downgraded to "unverified". `code 0` is not treated as proof. |
 | Video like | Deliberately *not* verified: `archive/has/like` is documented as only reflecting a recent like, so it would be false assurance. The tool says so instead of pretending. |
 | Signature change | Reported as queued, because the docs state it enters a review queue rather than applying. |
 | Private messages | Refuses to message yourself locally. `msg[content]` is capped at 2000 bytes and checked before sending. |

@@ -79,6 +79,21 @@ def run(argv, routes, sleeper=None, clock=None):
 
 VIEW = {"/x/web-interface/view": {"code": 0, "data": {"aid": 999, "bvid": "BV1"}}}
 
+# The read-back chain starts with the WBI-signed feed, so every comment send route needs the nav
+# keys and the signed feed. Keys are 32 hex chars each; the mixin is derived from their concatenation.
+NAV = {"/x/web-interface/nav": {"code": 0, "data": {"wbi_img": {
+    "img_url": "https://i0.hdslb.com/bfs/wbi/0123456789abcdef0123456789abcdef.png",
+    "sub_url": "https://i0.hdslb.com/bfs/wbi/fedcba9876543210fedcba9876543210.png"}}}}
+
+
+def comment_routes(rpid, replies=None, extra=None):
+    routes = dict(VIEW)
+    routes.update(NAV)
+    routes["/x/v2/reply/add"] = {"code": 0, "data": {"rpid": rpid}}
+    routes["/x/v2/reply/wbi/main"] = {"code": 0, "data": {"replies": [{"rpid": item} for item in (replies if replies is not None else [rpid])]}}
+    routes.update(extra or {})
+    return routes
+
 # One throwaway cookie file for the whole module; its values are the sentinels the redaction tests grep for.
 # A scratch cookie file inside the repository is a leak waiting to happen: a wide `git add` would stage it,
 # and during development of this suite it did. It now lives in a unique temp dir and is removed at exit.
@@ -126,9 +141,7 @@ class TestRequiredFields(unittest.TestCase):
         self.assertNotIn(SESS, str(ctx.exception))
 
     def test_bvid_is_resolved_to_an_aid_because_reply_add_wants_an_avid(self):
-        routes = dict(VIEW)
-        routes["/x/v2/reply/add"] = {"code": 0, "data": {"rpid": 777}}
-        routes["/x/v2/reply/main"] = {"code": 0, "data": {"replies": [{"rpid": 777}]}}
+        routes = comment_routes(777)
         code, out, _, net, _ = run(["comment", "--bvid", "BV1", "--message", "hi", "--yes"], routes)
         self.assertEqual(code, bw.EXIT_OK)
         sent = dict(net.calls[1][1])
@@ -136,9 +149,7 @@ class TestRequiredFields(unittest.TestCase):
         self.assertEqual(sent["type"], "1")
 
     def test_reply_sets_root_and_parent_to_the_same_rpid(self):
-        routes = dict(VIEW)
-        routes["/x/v2/reply/add"] = {"code": 0, "data": {"rpid": 888}}
-        routes["/x/v2/reply/main"] = {"code": 0, "data": {"replies": [{"rpid": 888}]}}
+        routes = comment_routes(888)
         code, _, _, net, _ = run(["reply", "--bvid", "BV1", "--rpid", "555", "--message", "hi", "--yes"], routes)
         self.assertEqual(code, bw.EXIT_OK)
         sent = dict(net.calls[1][1])
@@ -221,9 +232,9 @@ class TestReadBack(unittest.TestCase):
         self.assertIn("accepted but not visible", out)
 
     def test_a_comment_the_feed_does_not_show_is_exit_6(self):
-        routes = dict(VIEW)
-        routes["/x/v2/reply/add"] = {"code": 0, "data": {"rpid": 4242}}
-        routes["/x/v2/reply/main"] = {"code": 0, "data": {"replies": [{"rpid": 1}]}}
+        routes = comment_routes(4242, replies=[1], extra={
+            "/x/v2/reply/main": {"code": 0, "data": {"replies": [{"rpid": 1}]}},
+            "/x/v2/reply": {"code": 0, "data": {"replies": [{"rpid": 2}]}}})
         code, out, _, _, _ = run(["comment", "--bvid", "BV1", "--message", "hi", "--yes"], routes)
         self.assertEqual(code, bw.EXIT_UNVERIFIED)
         self.assertIn("NOT visible", out)
@@ -397,9 +408,7 @@ class TestCookieSafety(unittest.TestCase):
             self.assertEqual(clean[key], "<redacted>", key)
 
     def test_no_response_field_named_like_a_secret_is_printed(self):
-        routes = dict(VIEW)
-        routes["/x/v2/reply/add"] = {"code": 0, "data": {"rpid": 5, "msg_key": "TOPSECRET", "csrf": CSRF}}
-        routes["/x/v2/reply/main"] = {"code": 0, "data": {"replies": [{"rpid": 5}]}}
+        routes = comment_routes(5, extra={"/x/v2/reply/add": {"code": 0, "data": {"rpid": 5, "msg_key": "TOPSECRET", "csrf": CSRF}}})
         code, out, _, _, _ = run(["comment", "--bvid", "BV1", "--message", "hi", "--yes"], routes)
         self.assertEqual(code, bw.EXIT_OK)
         self.assertNotIn("TOPSECRET", out)
@@ -460,6 +469,125 @@ class TestContractsMatchTheDocs(unittest.TestCase):
     def test_uploads_are_not_claimed(self):
         self.assertNotIn("upload", bw.HANDLERS)
         self.assertIn("not implemented", self.SKILL)
+
+
+class TestFavFolderShape(unittest.TestCase):
+    """list-all answers data.list, not data.lists. Reading the wrong key printed nothing and broke
+    the default-folder lookup; the live run on 2026-12-20 is what caught it."""
+
+    # attr semantics are the transcribed bitmap (bit0 private, bit1 non-default); only the default
+    # folder's attr=0 was observed live. 3 = private + non-default, so it must never be auto-chosen.
+    FOLDERS = {"code": 0, "data": {"count": 2, "list": [
+        {"id": 3976746393, "title": "默认收藏夹", "attr": 0},
+        {"id": 222, "title": "私密夹", "attr": 3}]}}
+
+    def test_list_folders_prints_the_live_field(self):
+        routes = {"/x/v3/fav/folder/created/list-all": self.FOLDERS}
+        code, out, _, net, _ = run(["fav", "--bvid", "BV1", "--list-folders", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertIn("mlid=3976746393", out)
+        self.assertIn("default=yes", out)
+        self.assertIn("private=yes", out)
+        self.assertEqual(len(net.calls), 1)
+
+    def test_default_folder_is_chosen_from_the_live_field(self):
+        routes = dict(VIEW)
+        routes["/x/v3/fav/folder/created/list-all"] = self.FOLDERS
+        routes["/x/v3/fav/resource/deal"] = {"code": 0, "data": {}}
+        routes["/x/v2/fav/video/favoured"] = {"code": 0, "data": {"favoured": True}}
+        code, out, _, net, _ = run(["fav", "--bvid", "BV1", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        deal = [body for path, body in net.calls if path == "/x/v3/fav/resource/deal"]
+        self.assertEqual(deal[0]["add_media_ids"], "3976746393", "the private folder must not be chosen")
+        self.assertIn("favoured=True", out)
+
+    def test_all_private_folders_is_a_refusal_with_advice(self):
+        routes = dict(VIEW)
+        routes["/x/v3/fav/folder/created/list-all"] = {"code": 0, "data": {"count": 1, "list": [
+            {"id": 222, "title": "私密夹", "attr": 22}]}}
+        code, _, err, net, _ = run(["fav", "--bvid", "BV1", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_COOKIE)
+        self.assertIn("--folder", err)
+        self.assertFalse(any(path == "/x/v3/fav/resource/deal" for path, _ in net.calls))
+
+
+class TestCommentReadBackChain(unittest.TestCase):
+    def test_the_signed_feed_is_tried_first_and_named_on_success(self):
+        routes = comment_routes(777)
+        code, out, _, net, _ = run(["comment", "--bvid", "BV1", "--message", "hi", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertIn("is visible in x/v2/reply/wbi/main", out)
+        reads = [path for path, _ in net.calls if path.startswith("/x/v2/reply/") and path != "/x/v2/reply/add"]
+        self.assertEqual(reads, ["/x/v2/reply/wbi/main"], "a found comment must not probe the other feeds")
+
+    def test_the_signed_query_carries_wts_and_w_rid(self):
+        routes = comment_routes(777)
+        code, _, _, net, _ = run(["comment", "--bvid", "BV1", "--message", "hi", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        # Net records the form body for POSTs; the signed GET params live in the URL, so re-check
+        # through the client directly instead.
+        gate = bw.Gate(sleeper=lambda _s: None)
+        client = bw.Client(COOKIE, gate, opener=Net(dict(NAV)))
+        signed = client.signed({"type": 1, "oid": 999, "mode": 2})
+        self.assertIn("wts", signed)
+        self.assertRegex(signed["w_rid"], r"^[0-9a-f]{32}$")
+
+    def test_a_plain_refusal_falls_back_to_the_unsigned_feed(self):
+        routes = comment_routes(777, extra={
+            "/x/v2/reply/wbi/main": {"code": -403, "message": "access denied"},
+            "/x/v2/reply/main": {"code": 0, "data": {"replies": [{"rpid": 777}]}}})
+        code, out, _, _, _ = run(["comment", "--bvid", "BV1", "--message", "hi", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertIn("is visible in x/v2/reply/main", out)
+
+    def test_nav_without_keys_falls_back_to_the_unsigned_feed(self):
+        routes = comment_routes(777, extra={
+            "/x/web-interface/nav": {"code": 0, "data": {}},
+            "/x/v2/reply/main": {"code": 0, "data": {"replies": [{"rpid": 777}]}}})
+        code, out, _, _, _ = run(["comment", "--bvid", "BV1", "--message", "hi", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertIn("is visible in x/v2/reply/main", out)
+
+    def test_a_risk_code_in_the_signed_feed_stops_the_chain(self):
+        routes = comment_routes(777, extra={
+            "/x/v2/reply/wbi/main": {"code": -352, "message": "risk control"}})
+        code, _, err, net, _ = run(["comment", "--bvid", "BV1", "--message", "hi", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_RISK)
+        self.assertIn("risk control", err.lower())
+        self.assertFalse(any(path == "/x/v2/reply/main" for path, _ in net.calls),
+                         "a risk stop must not probe the sibling feed")
+
+    def test_a_voucher_challenge_is_risk_not_success(self):
+        routes = comment_routes(777, extra={
+            "/x/v2/reply/wbi/main": {"code": 0, "data": {"v_voucher": "voucher_x", "replies": []}}})
+        code, _, err, _, _ = run(["comment", "--bvid", "BV1", "--message", "hi", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_RISK)
+        self.assertIn("v_voucher", err)
+
+    def test_missing_from_every_feed_is_exit_6_with_the_attempts_listed(self):
+        routes = comment_routes(4242, replies=[], extra={
+            "/x/v2/reply/main": {"code": 0, "data": {"replies": [{"rpid": 1}]}},
+            "/x/v2/reply": {"code": 0, "data": {"replies": [{"rpid": 2}]}}})
+        code, out, _, net, _ = run(["comment", "--bvid", "BV1", "--message", "hi", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_UNVERIFIED)
+        self.assertIn("NOT visible", out)
+        reads = [path for path, _ in net.calls if path in ("/x/v2/reply/wbi/main", "/x/v2/reply/main", "/x/v2/reply")]
+        self.assertEqual(reads, ["/x/v2/reply/wbi/main", "/x/v2/reply/main", "/x/v2/reply"])
+
+
+class TestSignCrossCheck(unittest.TestCase):
+    def test_sign_params_matches_bili_read_byte_for_byte(self):
+        """The two assets duplicate the scheme on purpose; this pins them to the same output."""
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "assets" / "bili-read" / "scripts"))
+        try:
+            import bili as reader  # noqa: E402
+        finally:
+            sys.path.pop(0)
+        params = {"type": 1, "oid": 999, "mode": 2, "note": "a b'c*d(e)!f"}
+        mixin = "0123456789abcdef0123456789abcdef"
+        self.assertEqual(bw.sign_params(params, mixin, 1797680000),
+                         reader.sign_params(params, mixin, 1797680000))
+        self.assertEqual(bw.MIXIN_KEY_TAB, reader.MIXIN_KEY_TAB)
 
 
 if __name__ == "__main__":

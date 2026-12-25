@@ -37,6 +37,15 @@ other autonomous bits in the sibling repositories.
   account's cookie against the same file is refused before any request. One `--state` file per
   account is now enforced, not just advised. Two tanks running side by side for a full day is still
   untested — the guard exists, the endurance run does not.
+- ~~**A read-back path that actually reads back.**~~ Done in 1.6.6, and it was a live bite, not a
+  refactor for neatness: a comment the account had genuinely posted kept coming back "not found," and
+  the culprit was the reply endpoint itself — the flat form answers `-400 ps out of bounds` the moment
+  a page number goes past the first, so the read-back loop was reading a wall and calling the comment
+  lost. It now tries `wbi/main`, then `main`, then the flat form, and takes whichever answers. A
+  risk-control code stops the whole round on the spot instead of knocking on the two sibling endpoints
+  to look harder; the day's budget stays spent because the post really did happen. The bet this file
+  opened with was trust through read-back — that only holds if the read-back works, and until now it
+  quietly didn't.
 
 ## Deliberately not doing
 

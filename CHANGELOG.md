@@ -2,6 +2,22 @@
 
 Notable changes to this bundle. Dates are ISO 8601.
 
+## [1.6.6] - 2026-12-25
+
+### Fixed
+- The feed loop's comment read-back still used the old flat endpoint (`/x/v2/reply`, `ps=49`),
+  and a live send learned the hard way: the comment landed (rpid came back), the read-back got
+  `-400 ps out of bounds`, and the run reported the send as unverified (exit 6) when the comment
+  was fine. `bili-write` got a proper read-back chain in 1.6.5; the feed loop never inherited it.
+  `cmd_comment` now walks the same three channels — signed `reply/wbi/main` (mode 2) first,
+  unsigned `reply/main` second, flat `reply` last — and a risk-control answer mid-chain aborts
+  instead of probing siblings, returning exit 8 rather than the shadow-limitation 6.
+
+### Added
+- 3 feed tests: signed channel finds the comment and the fallbacks stay untouched, a -400 on
+  both feeds still verifies through the flat channel, and a risk code on the first channel ends
+  the chain with the budget spent. The feed suite moves 54 → 57, total 323 → 326.
+
 ## [1.6.5] - 2026-12-20
 
 ### Fixed

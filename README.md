@@ -66,6 +66,11 @@ documents as controls, **fetches the pinned commit and compares its `package.jso
 the first version of this file shipped an entry naming `dsh-bilibili-toolkit` while pointing at a commit whose
 manifest still said `@local/dsh-bilibili-toolkit` and `private: true`, which would have failed every install.
 
+The manifest name is only half the contract. `cordis.patch.yml` inserts the plugin row under the same name, and a
+row named differently installs the package while mounting no skills at all — which is what had happened here.
+`tests/bundle_check.py` checks that the patch names the package exactly now; see `[Unreleased]` in
+[CHANGELOG.md](CHANGELOG.md).
+
 ## Usage
 
 ```sh

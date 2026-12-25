@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bili_fake_net  # noqa: E402
-from bili_fake_net import FakeNetwork, Sleeper, comment_row, load_script, nav, reply_feed, run, view  # noqa: E402
+from bili_fake_net import FakeNetwork, Sleeper, comment_row, flat_feed, load_script, nav, reply_feed, run, view  # noqa: E402
 
 FEED_SCRIPT = bili_fake_net.BUNDLE_DIR / "assets" / "bili-feed" / "scripts" / "bili_feed.py"
 bili_feed = load_script(FEED_SCRIPT, "bili_feed_client")
@@ -34,6 +34,8 @@ FEED_PATH = "/x/polymer/web-dynamic/v1/feed/all"
 VIEW_PATH = "/x/web-interface/view"
 ADD_PATH = "/x/v2/reply/add"
 FLAT_PATH = "/x/v2/reply"
+WBI_MAIN = "/x/v2/reply/wbi/main"
+MAIN_PATH = "/x/v2/reply/main"
 REPLY_PATH = "/x/v2/reply/reply"
 
 COOKIE_TEXT = "SESSDATA=SECRETTOKENvalue1234567890; bili_jct=SECRETJCTvalue0987654321"
@@ -222,11 +224,16 @@ class TestLearnProfileStatus(FeedCase):
 
 
 class TestComment(FeedCase):
-    def cookie_net(self, add=None, rows=None):
+    def cookie_net(self, add=None, rows=None, wbi=None, main=None):
+        """Route all three read-back channels. wbi/main and main want the paginated reply_feed
+        shape, the flat one wants flat_feed; pass wbi/main as a dict to make a channel refuse."""
         net = FakeNetwork({NAV_PATH: nav(), VIEW_PATH: view(aid=4321)})
         net.route(ADD_PATH, add if add is not None else
                   {"code": 0, "message": "0", "data": {"rpid": 777, "check": 1, "success": True}})
-        net.route(FLAT_PATH, reply_feed(rows if rows is not None else []))
+        rows = rows if rows is not None else []
+        net.route(WBI_MAIN, reply_feed(rows) if wbi is None else wbi)
+        net.route(MAIN_PATH, reply_feed(rows) if main is None else main)
+        net.route(FLAT_PATH, flat_feed(rows))
         return net
 
     def test_dry_run_sends_nothing(self):
@@ -270,6 +277,48 @@ class TestComment(FeedCase):
         state = self.load_state()
         self.assertEqual(list(state["sends"].values()), [1], "a shadowed send still spends budget")
 
+    def test_read_back_prefers_signed_channel(self):
+        # The 2026-12-20 live incident: the flat endpoint answered -400 while the signed feed had
+        # the comment. If the signed channel finds it, the chain must stop there.
+        net = self.cookie_net(rows=[{"rpid": 777, "content": {"message": "好家伙"}}],
+                              main={"code": -400, "message": "ps out of bounds"})
+        result = self.run_feed(net, ["comment", "--bvid", "BV1feed0001", "--message", "好家伙",
+                                     "--yes", "--cookie-file", self.cookie])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        self.assertIn("Verified", result.stdout)
+        self.assertEqual(net.exact_hits(WBI_MAIN), 1)
+        self.assertEqual(net.exact_hits(MAIN_PATH), 0, "a found comment must not probe the fallbacks")
+        self.assertEqual(net.exact_hits(FLAT_PATH), 0, "a found comment must not probe the fallbacks")
+        signed = net.calls_for(WBI_MAIN)[0]["params"]
+        self.assertIn("w_rid", signed, "the first channel goes out WBI-signed")
+        self.assertEqual(signed.get("mode"), "2")
+
+    def test_read_back_walks_to_flat_when_feeds_refuse(self):
+        # Live shape: wbi/main and main can both refuse a fresh account; the flat fallback that
+        # answers with rows still counts as verified.
+        net = self.cookie_net(rows=[{"rpid": 777, "content": {"message": "好家伙"}}],
+                              wbi={"code": -400, "message": "ps out of bounds"},
+                              main={"code": -400, "message": "ps out of bounds"})
+        result = self.run_feed(net, ["comment", "--bvid", "BV1feed0001", "--message", "好家伙",
+                                     "--yes", "--cookie-file", self.cookie])
+        self.assertEqual(result.code, EXIT_OK, result.combined)
+        self.assertIn("Verified", result.stdout)
+        self.assertEqual(net.exact_hits(FLAT_PATH), 1)
+
+    def test_read_back_risk_control_aborts_chain(self):
+        # A risk-control code on the first channel stops everything: hammering sibling feeds
+        # while cooling down widens the block. Budget stays spent, exit is RISK not UNVERIFIED.
+        net = self.cookie_net(rows=[{"rpid": 777, "content": {"message": "好家伙"}}],
+                              wbi={"code": -352, "message": "risk"})
+        result = self.run_feed(net, ["comment", "--bvid", "BV1feed0001", "--message", "好家伙",
+                                     "--yes", "--cookie-file", self.cookie])
+        self.assertEqual(result.code, EXIT_RISK, result.combined)
+        self.assertIn("risk control", result.combined.lower())
+        self.assertEqual(net.exact_hits(MAIN_PATH), 0, "risk control ends the chain")
+        self.assertEqual(net.exact_hits(FLAT_PATH), 0, "risk control ends the chain")
+        state = self.load_state()
+        self.assertEqual(list(state["sends"].values()), [1], "an accepted send spends budget regardless")
+
     def test_captcha_stops_run(self):
         net = self.cookie_net(add={"code": 12015, "message": "need captcha", "data": None})
         result = self.run_feed(net, ["comment", "--bvid", "BV1x", "--message", "好家伙",
@@ -277,6 +326,7 @@ class TestComment(FeedCase):
         self.assertEqual(result.code, EXIT_CAPTCHA)
         self.assertIn("captcha", result.combined.lower())
         self.assertEqual(net.exact_hits(FLAT_PATH), 0, "nothing was sent, nothing to read back")
+        self.assertEqual(net.exact_hits(WBI_MAIN), 0, "nothing was sent, nothing to read back")
 
     def test_risk_on_send(self):
         net = self.cookie_net(add={"code": -352, "message": "risk", "data": None})

@@ -58,8 +58,10 @@ exactly as before.
 - Risk control (`-352 / -412 / -509 / -799`, or code 0 carrying `v_voucher`) aborts the whole round
   (exit 8) and says so. Re-running during cooldown widens the block; wait minutes, not seconds.
 - A captcha answer (12015) stops the run (exit 5). This client does not solve captchas and never will.
-- Every real send is read back (exit 6 if accepted-but-invisible — that is what a shadow limitation
-  looks like). A shadowed send still spends the day's budget; do not edit the state file to get
+- Every real send is read back through the three comment feeds — signed `reply/wbi/main` first,
+  then `reply/main`, then the flat `reply` (exit 6 if accepted-but-invisible — that is what a
+  shadow limitation looks like; a risk code hitting mid-read-back ends the chain at exit 8
+  instead). A shadowed send still spends the day's budget; do not edit the state file to get
   around the cap.
 - Autonomy is about *what to watch and when to comment*, not about volume: default 3 comments/day,
   default 1.5s between requests. Comment spam is the fastest way to lose the account — and the

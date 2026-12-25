@@ -613,18 +613,32 @@ def cmd_comment(args, client: Client, state: dict, config: dict) -> int:
     print(f"Send accepted, rpid {rpid}. Verifying visibility...")
     client.sleeper(PUBLISH_DELAY)
     visible = False
+    risk = False
     tried = []
     if rpid:
-        for page in (1, 2):
+        # Live check 2026-12-20: the old flat /x/v2/reply answers -400 on this account, while the
+        # WBI-signed hot feed serves the comment. Signed channel first, the rest as fallbacks.
+        # A risk-control answer aborts the chain outright — probing sibling feeds while cooling
+        # down only widens the block.
+        base = {"type": 1, "oid": oid, "mode": 2}
+        channels = (
+            ("/x/v2/reply/wbi/main", lambda: client.signed(base)),
+            ("/x/v2/reply/main", lambda: dict(base, next=0)),
+            (FLAT_PATH, lambda: {"type": "1", "oid": str(oid), "pn": "1", "ps": "49", "sort": "2"}),
+        )
+        for label, build in channels:
             try:
-                feed = client.get(FLAT_PATH, {"type": "1", "oid": str(oid), "pn": str(page),
-                                              "ps": "49", "sort": "2"}) or {}
-            except FeedError as error:
-                tried.append(f"read-back failed: {str(error)[:120]}")
+                data = client.get(label, build()) or {}
+            except RiskControl as error:
+                tried.append(f"{label}: risk control ({str(error)[:120]})")
+                risk = True
                 break
-            rows = feed.get("replies") or []
-            visible = any(row.get("rpid") == rpid for row in rows)
-            tried.append(f"{FLAT_PATH} pn={page}: {len(rows)} row(s), "
+            except FeedError as error:
+                tried.append(f"{label}: read-back failed: {str(error)[:120]}")
+                continue
+            rows = data.get("replies") or []
+            visible = any(str(row.get("rpid")) == str(rpid) for row in rows)
+            tried.append(f"{label}: {len(rows)} row(s), "
                          f"{'found' if visible else 'not found'} rpid {rpid}")
             if visible:
                 break
@@ -641,8 +655,13 @@ def cmd_comment(args, client: Client, state: dict, config: dict) -> int:
     for line in tried:
         print(f"- checked {line}")
     if visible:
-        print("Verified: the comment appears in the hot feed. Budget consumed; state saved.")
+        print("Verified: the comment appears in the comment feed. Budget consumed; state saved.")
         return EXIT_OK
+    if risk:
+        print("Read-back hit risk control. The send itself was accepted and the budget is spent, "
+              "but the comment is not confirmed visible. Do not re-run to chase it - let the "
+              "account cool down instead.")
+        return EXIT_RISK
     print("NOT verified: accepted but not readable back. Treat it as 'accepted, not confirmed' - "
           "this is what a hidden or pending-review comment looks like. Budget was still consumed.")
     return EXIT_UNVERIFIED

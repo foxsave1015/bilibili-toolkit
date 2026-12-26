@@ -59,6 +59,13 @@ Notable changes to this bundle. Dates are ISO 8601.
   doubling, the cap, both flags and the state-adjacent default; measured totals are now 351 across six suites.
 
 ### Fixed
+- Measured behaviour that contradicts the transcription it was built from: a **repeat** `del-dynamic` of the
+  same id answers `code 0` / `data: {}`, not the documented `500404`. `rm_dynamic` is idempotent, so `code 0`
+  proves acceptance and nothing more — not removal, and a second call is not a confirmation either. Recorded
+  in `docs/api-notes.md` (live measurement, 2026-12-26) and reflected in the bili-write SKILL, which now
+  states the resulting status honestly: accepted, not verified. Fetching `t.bilibili.com/<id>` with an
+  authenticated session was also tried and returned a ~4 KB SPA shell carrying no verdict, so it is written
+  down as non-evidence rather than left as a tempting suggestion.
 - `cordis.patch.yml` inserted its plugin row as `@local/dsh-bilibili-toolkit` while the package is
   `dsh-bilibili-toolkit`. Every install route here — npm, the market index, `git+…#<commit>` — puts the package
   in `node_modules` under its own name, so the row resolved to nothing and the bundle mounted carrying no

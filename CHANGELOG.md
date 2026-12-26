@@ -4,6 +4,18 @@ Notable changes to this bundle. Dates are ISO 8601.
 
 ## [Unreleased]
 
+### Added
+- `bili_write.py del-comment --bvid <bv> --rpid <id>`: the delete path `docs/api-notes.md` had already
+  recorded but the bundle never shipped, so cleaning up a test comment meant doing it by hand in the app.
+  The body carries `type`, `oid`, `rpid`, `csrf` and nothing else — sending `root` is what makes callers
+  start answering `-404` — and because the endpoint has no retraction flag, `--undo` is refused locally
+  before any request instead of being sent and failing. `12022` and `-403` now report what they mean.
+  The read-back inverts the posting chain: the comment must stop appearing in the feeds that answered, and
+  the answer counts the channels, because "nothing could be read" must not be reported as "deleted".
+  Three mutations of this behaviour were run against the suite to prove the new assertions fail — adding a
+  `root` field, dropping the answered-channel guard, and letting an unread feed count as a deletion each
+  turn exactly one test red. The suite grows to 63 tests, the repository to 338.
+
 ### Fixed
 - `cordis.patch.yml` inserted its plugin row as `@local/dsh-bilibili-toolkit` while the package is
   `dsh-bilibili-toolkit`. Every install route here — npm, the market index, `git+…#<commit>` — puts the package

@@ -5,13 +5,14 @@ description: Write to Bilibili with the user's own logged-in account — comment
 
 # Bilibili writes
 
-Eight interactions, all against the web endpoints, all **dry-run unless you pass `--yes`**.
+Nine interactions, all against the web endpoints, all **dry-run unless you pass `--yes`**.
 
 ```sh
 python assets/bili-write/scripts/bili_write.py comment       --bvid BV1GJ411x7h7 --message "写得好"
 python assets/bili-write/scripts/bili_write.py reply         --bvid BV1GJ411x7h7 --rpid 123456 --message "同意"
 python assets/bili-write/scripts/bili_write.py like          --bvid BV1GJ411x7h7            # --undo to retract
-python assets/bili-write/scripts/bili_write.py like-comment  --bvid BV1GJ411x7h7 --rpid 123456
+python assets/bili-write/scripts/bili_write.py like-comment  --bvid BV1GJ411x7h7 --rpid 123456 # --undo to retract
+python assets/bili-write/scripts/bili_write.py del-comment   --bvid BV1GJ411x7h7 --rpid 123456
 python assets/bili-write/scripts/bili_write.py coin          --bvid BV1GJ411x7h7 --multiply 2 --like
 python assets/bili-write/scripts/bili_write.py fav           --bvid BV1GJ411x7h7 --list-folders
 python assets/bili-write/scripts/bili_write.py fav           --bvid BV1GJ411x7h7 --folder 12345678
@@ -19,6 +20,10 @@ python assets/bili-write/scripts/bili_write.py dynamic       --message "今天�
 python assets/bili-write/scripts/bili_write.py dm            --to 486906719 --message "hello"
 python assets/bili-write/scripts/bili_write.py sign          --text "新签名"
 ```
+
+`del-comment` needs `type`, `oid`, `rpid` and `csrf` and nothing else — sending a `root` field is how the
+call starts answering `-404`. It only removes **your own** comment, or a comment in a thread you moderate.
+There is no retraction on that endpoint, so `--undo` is refused locally and the delete is permanent.
 
 Add `--cookie-file <path>` to perform anything real. **Point at a file path; never paste a cookie into
 the conversation.** `SESSDATA`, `bili_jct` and `DedeUserID` are all required for various operations and
@@ -49,6 +54,7 @@ the tool tells you which one is missing rather than printing what it found.
 | Pacing | A per-operation floor taken from the docs (comment 30 s, dynamic 20 s, like/coin/fav 3 s …) shared with a per-host bucket. `--min-interval` overrides it only if you insist. |
 | Read-back | After a write, the tool re-reads state (`archive/coins`, `fav/video/favoured`, the reply feeds) and reports **exit 6** if the change is not visible. Comments are looked up in the WBI-signed feed first, then the unsigned hot feed, then the flat feed — the live check found the unsigned one answering `-352` while the signed one served the comment. A risk code anywhere in the chain stops the run (exit 8); it is never downgraded to "unverified". `code 0` is not treated as proof. |
 | Video like | Deliberately *not* verified: `archive/has/like` is documented as only reflecting a recent like, so it would be false assurance. The tool says so instead of pretending. |
+| Comment delete | The read-back is inverted: the comment must **stop** appearing in whichever feeds answered. If no feed could be read at all, that is reported as unverified (exit 6), never as a confirmed deletion — and the success line states how many feeds answered, because "not on the first page" is not proof of removal. |
 | Signature change | Reported as queued, because the docs state it enters a review queue rather than applying. |
 | Private messages | Refuses to message yourself locally. `msg[content]` is capped at 2000 bytes and checked before sending. |
 | Secrets | Request bodies are printed with `csrf`, `bili_jct`, `SESSDATA`, `access_key`, `msg_key` and `w_rid` replaced by `<redacted>`. Cookie values are never echoed, including in errors. |
@@ -82,3 +88,5 @@ the tool tells you which one is missing rather than printing what it found.
   "we could, but did not" is the honest answer.
 - There is no `x/v2/reply/unaction` and no `archive/like/cancel`: retraction is a flag on the same
   endpoint (`action=0`, `like=2`). Anyone "fixing" this by adding those paths is reintroducing a bug.
+- Deletion is a different shape: `x/v2/reply/del` has **no retraction flag**, so a deleted comment is gone
+  and `--undo` is refused up front rather than sent and answered with `-404`.

@@ -156,6 +156,112 @@ class TestRequiredFields(unittest.TestCase):
         self.assertEqual((sent["root"], sent["parent"]), ("555", "555"))
 
 
+class TestDeleteComment(unittest.TestCase):
+    """x/v2/reply/del: the documented parameter shape, and a read-back that inverts the posting one.
+
+    Each case is written so it can fail: an unrouted call raises, a missing `answered` distinction would
+    turn a blocked read into a reported deletion, and the body assertions name fields that must NOT appear.
+    """
+
+    def _routes(self, rpid=9001, still_present=False, feeds_readable=True):
+        routes = dict(VIEW)
+        routes.update(NAV)
+        routes["/x/v2/reply/del"] = {"code": 0, "message": "0", "ttl": 1}
+        replies = [{"rpid": rpid}] if still_present else []
+        if feeds_readable:
+            routes["/x/v2/reply/wbi/main"] = {"code": 0, "data": {"replies": replies}}
+            routes["/x/v2/reply/main"] = {"code": 0, "data": {"replies": replies}}
+            routes["/x/v2/reply"] = {"code": 0, "data": {"replies": replies}}
+        else:
+            for path in ("/x/v2/reply/wbi/main", "/x/v2/reply/main", "/x/v2/reply"):
+                routes[path] = {"code": -400, "message": "ps out of bounds"}
+        return routes
+
+    def test_dry_run_sends_nothing_at_all(self):
+        code, out, _, net, _ = run(["del-comment", "--bvid", "BV1", "--rpid", "9001"], self._routes())
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertEqual(net.calls, [], "a dry run must not resolve the aid, let alone delete")
+        self.assertIn("DRY RUN", out)
+
+    def test_body_carries_exactly_the_documented_fields(self):
+        code, _, _, net, _ = run(["del-comment", "--bvid", "BV1", "--rpid", "9001", "--yes"], self._routes())
+        self.assertEqual(code, bw.EXIT_OK)
+        posts = [body for path, body in net.calls if path == "/x/v2/reply/del"]
+        self.assertEqual(len(posts), 1, f"expected one delete call, got {len(posts)}")
+        body = posts[0]
+        self.assertEqual(body["type"], "1")
+        self.assertEqual(body["oid"], "999", "the aid resolved from the bvid, not the bvid itself")
+        self.assertEqual(body["rpid"], "9001")
+        self.assertEqual(body["csrf"], CSRF)
+        self.assertNotIn("root", body, "del takes no root; carrying one is how this call starts answering -404")
+        self.assertEqual(set(body), {"type", "oid", "rpid", "csrf"}, f"extra fields: {sorted(set(body) - {'type', 'oid', 'rpid', 'csrf'})}")
+
+    def test_secrets_never_reach_the_printed_output(self):
+        code, out, err, _, _ = run(["del-comment", "--bvid", "BV1", "--rpid", "9001", "--yes"], self._routes())
+        for stream in (out, err):
+            self.assertNotIn(CSRF, stream, "csrf value leaked")
+            self.assertNotIn(SESS, stream, "SESSDATA value leaked")
+        self.assertIn("<redacted>", out)
+
+    def test_gone_is_confirmed_only_after_a_feed_answered(self):
+        code, out, _, _, _ = run(["del-comment", "--bvid", "BV1", "--rpid", "9001", "--yes"], self._routes())
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertIn("no longer appears", out)
+        self.assertIn("feed(s) that answered", out, "the confirmation must state its own scope")
+
+    def test_accepted_but_still_visible_is_unverified(self):
+        code, out, _, _, _ = run(["del-comment", "--bvid", "BV1", "--rpid", "9001", "--yes"],
+                                 self._routes(still_present=True))
+        self.assertEqual(code, bw.EXIT_UNVERIFIED)
+        self.assertIn("STILL present", out)
+
+    def test_unreadable_feeds_are_not_reported_as_a_delete(self):
+        code, out, _, _, _ = run(["del-comment", "--bvid", "BV1", "--rpid", "9001", "--yes"],
+                                 self._routes(feeds_readable=False))
+        self.assertEqual(code, bw.EXIT_UNVERIFIED,
+                         "a blocked read must never be dressed up as a confirmed removal")
+        self.assertIn("cannot tell", out)
+
+    def test_already_deleted_is_named_not_swallowed(self):
+        routes = self._routes()
+        routes["/x/v2/reply/del"] = {"code": 12022, "message": "已经被删除了"}
+        code, _, err, _, _ = run(["del-comment", "--bvid", "BV1", "--rpid", "9001", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_REFUSED)
+        self.assertIn("12022", err)
+        self.assertIn("already deleted", err)
+
+    def test_permission_denial_states_the_rule(self):
+        routes = self._routes()
+        routes["/x/v2/reply/del"] = {"code": -403, "message": "权限不足"}
+        code, _, err, _, _ = run(["del-comment", "--bvid", "BV1", "--rpid", "9001", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_REFUSED)
+        self.assertIn("not your comment", err, "the refusal should tell the operator which rule bit")
+
+    def test_undo_is_refused(self):
+        code, _, err, net, _ = run(["del-comment", "--bvid", "BV1", "--rpid", "9001", "--undo", "--yes"],
+                                   self._routes())
+        self.assertEqual(code, bw.EXIT_USAGE)
+        self.assertIn("no --undo", err)
+        self.assertEqual(net.calls, [], "a refusal must happen before any request")
+
+    def test_missing_rpid_is_a_usage_error(self):
+        code, _, err, net, _ = run(["del-comment", "--bvid", "BV1", "--yes"], self._routes())
+        self.assertEqual(code, bw.EXIT_USAGE)
+        self.assertIn("--rpid", err)
+        self.assertEqual(net.calls, [])
+
+    def test_delete_has_its_own_pacing_floor(self):
+        self.assertIn("del-comment", bw.MIN_INTERVALS)
+        self.assertGreaterEqual(bw.MIN_INTERVALS["del-comment"], 3.0)
+
+    def test_risk_code_during_read_back_stops_the_run(self):
+        routes = self._routes()
+        routes["/x/v2/reply/wbi/main"] = {"code": -352, "message": "risk"}
+        code, out, err, net, _ = run(["del-comment", "--bvid", "BV1", "--rpid", "9001", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_RISK, "a risk code in the read-back is still risk control")
+        self.assertTrue(any(path == "/x/v2/reply/del" for path, _ in net.calls))
+
+
 class TestRiskAndCaptchaHandling(unittest.TestCase):
     def test_a_risk_code_aborts_and_later_calls_are_never_attempted(self):
         routes = {"/x/web-interface/archive/like": {"code": -412, "message": "request blocked"}}

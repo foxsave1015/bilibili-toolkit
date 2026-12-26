@@ -53,6 +53,7 @@ VC_API = "https://api.vc.bilibili.com"
 # Endpoints, each as (host, path) — see docs/api-notes.md sections 1-9.
 COMMENT_ADD = ("/x/v2/reply/add", "comment")
 COMMENT_LIKE = ("/x/v2/reply/action", "like-comment")
+COMMENT_DEL = ("/x/v2/reply/del", "del-comment")
 VIDEO_LIKE = ("/x/web-interface/archive/like", "like")
 COIN_ADD = ("/x/web-interface/coin/add", "coin")
 FAV_DEAL = ("/x/v3/fav/resource/deal", "fav")
@@ -73,9 +74,20 @@ RISK_CODES = {-352: "risk control (may require a voucher that only redeems once)
 CAPTCHA_CODES = {12015: "captcha required for this comment"}
 CREDIT_CODES = {-101: "not logged in (cookie rejected)", -102: "account banned",
                 -111: "csrf (bili_jct) missing or wrong"}
+# Comment-state codes around x/v2/reply/del (api-notes.md §3 and the community action.md): naming them
+# keeps "the server said no" from being reported as a bare integer.
+COMMENT_STATE_CODES = {-403: "not your comment, and not a thread you moderate",
+                       -404: "no such comment",
+                       12002: "comments closed on this item",
+                       12006: "no such comment",
+                       12009: "bad comment-area type",
+                       12022: "already deleted"}
 
 MIN_INTERVALS = {"comment": 30.0, "reply": 30.0, "dynamic": 20.0, "dm": 10.0,
-                 "like": 3.0, "like-comment": 3.0, "coin": 3.0, "fav": 3.0, "sign": 10.0}
+                 "like": 3.0, "like-comment": 3.0, "coin": 3.0, "fav": 3.0, "sign": 10.0,
+                 # No documented floor for del. Chosen to match the comment family it operates on, and
+                 # labelled as a choice rather than a citation.
+                 "del-comment": 10.0}
 
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/124.0.0.0 Safari/537.36")
@@ -265,7 +277,8 @@ class Client:
         if code in CREDIT_CODES:
             raise WriteError(f"{path}: {CREDIT_CODES[code]}", EXIT_COOKIE if code == -101 else EXIT_REFUSED)
         if code != 0:
-            raise WriteError(f"{path}: refused with code {code} ({body.get('message', 'no message')})", EXIT_REFUSED)
+            detail = COMMENT_STATE_CODES.get(code) or body.get("message") or "no message"
+            raise WriteError(f"{path}: refused with code {code} ({detail})", EXIT_REFUSED)
         return body
 
 
@@ -311,13 +324,17 @@ def resolve_bvid(client: Client, args, do_send: bool = True):
     return int(data["aid"])
 
 
-def read_back_comment(client: Client, aid: int, rpid: str) -> tuple[bool, str]:
-    """Locate the new rpid in the comment feeds; returns (found, note).
+def read_back_comment(client: Client, aid: int, rpid: str) -> tuple[bool, str, int]:
+    """Locate the new rpid in the comment feeds; returns (found, note, channels_that_answered).
 
     The live check on 2026-12-20 found the unsigned hot feed answering -352 while the WBI-signed
     feed served the comment, so the signed channel goes first and the unsigned ones are fallbacks.
     A risk code aborts the whole chain; a plain refusal (-403, a nav that carries no keys) only
     skips to the next feed.
+
+    The channel count is what makes an inverted read-back honest. "The feeds did not answer" and
+    "the feeds answered and the comment was not in them" are different findings, and collapsing them
+    would let a delete look confirmed when nothing was actually read.
     """
     base = {"type": 1, "oid": aid, "mode": 2}
     channels = (
@@ -326,6 +343,7 @@ def read_back_comment(client: Client, aid: int, rpid: str) -> tuple[bool, str]:
         ("x/v2/reply (flat)", "/x/v2/reply", lambda: {"type": 1, "oid": aid, "pn": 1, "ps": 49, "sort": 2}),
     )
     failures = []
+    answered = 0
     for label, path, build in channels:
         try:
             body = client.get(API, path, build(), "reply-read")
@@ -334,11 +352,12 @@ def read_back_comment(client: Client, aid: int, rpid: str) -> tuple[bool, str]:
                 raise  # risk control ends the run; do not probe the sibling feeds
             failures.append(f"{label}: {exc}")
             continue
+        answered += 1
         replies = (body.get("data") or {}).get("replies") or []
         if any(str(item.get("rpid")) == str(rpid) for item in replies):
-            return True, label
+            return True, label, answered
         failures.append(f"{label}: {len(replies)} replies, none with rpid={rpid}")
-    return False, "; ".join(failures)
+    return False, "; ".join(failures), answered
 
 
 def cmd_comment(client: Client, cookie: dict, args, do_send: bool) -> int:
@@ -359,10 +378,41 @@ def _verify_comment(client: Client, aid: int, args) -> tuple[bool, str]:
     rpid = str(((body.get("data") or {}).get("rpid")) or "")
     if not rpid:
         return False, "the server returned no rpid, so the comment cannot be located"
-    found, note = read_back_comment(client, aid, rpid)
+    found, note, _ = read_back_comment(client, aid, rpid)
     if found:
         return True, f"rpid={rpid} is visible in {note}"
     return False, f"rpid={rpid} is NOT visible: {note}"
+
+
+def _verify_comment_gone(client: Client, aid: int, rpid: str) -> tuple[bool, str]:
+    """The delete read-back: the comment must stop appearing in the feeds that carried it.
+
+    This reuses the three-channel chain that posting uses, inverted. It is a scoped claim, not proof:
+    a comment pushed below the pages these channels serve would read absent too, so the note says which
+    feeds were checked instead of asserting the thread is clean.
+    """
+    found, note, answered = read_back_comment(client, aid, rpid)
+    if found:
+        return False, (f"rpid={rpid} is STILL present in {note} - the delete was accepted but the comment "
+                       "did not go away")
+    if answered == 0:
+        return False, (f"no reply feed could be read after the delete ({note}) - cannot tell a confirmed "
+                       "removal from a blocked read, so this is reported as unverified")
+    return True, f"rpid={rpid} no longer appears in {answered} feed(s) that answered (scope: their first page)"
+
+
+def cmd_del_comment(client: Client, cookie: dict, args, do_send: bool) -> int:
+    cookie_field(cookie, "SESSDATA", do_send)
+    csrf = cookie_field(cookie, "bili_jct", do_send)
+    aid = resolve_bvid(client, args, do_send)
+    # api-notes §3 / community action.md: del takes type, oid, rpid, csrf and nothing else. A `root`
+    # field is not part of that contract, and carrying one is how the call starts answering -404.
+    # Only your own comment, or a comment in a thread you moderate, can be deleted.
+    body = {"type": 1, "oid": aid, "rpid": int(args.rpid), "csrf": csrf}
+    return perform(client, API, COMMENT_DEL, body, args.operation, do_send,
+                   verify=lambda: _verify_comment_gone(client, aid, args.rpid),
+                   quiet_note="irreversible: this removes the comment for everyone. There is no undo flag "
+                              "on this endpoint, so re-running the command does not bring it back.")
 
 
 def perform(client: Client, base: str, endpoint: tuple[str, str], body: dict, operation: str, do_send: bool,
@@ -507,7 +557,8 @@ def cmd_sign(client: Client, cookie: dict, args, do_send: bool) -> int:
 
 
 HANDLERS = {"comment": cmd_comment, "reply": cmd_comment, "like": cmd_like, "like-comment": cmd_like_comment,
-            "coin": cmd_coin, "fav": cmd_fav, "dynamic": cmd_dynamic, "dm": cmd_dm, "sign": cmd_sign}
+            "coin": cmd_coin, "fav": cmd_fav, "dynamic": cmd_dynamic, "dm": cmd_dm, "sign": cmd_sign,
+            "del-comment": cmd_del_comment}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -518,7 +569,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("operation", choices=sorted(HANDLERS))
     parser.add_argument("--bvid", help="BV id (resolved to an aid where the endpoint needs one)")
     parser.add_argument("--aid", type=int, help="avid, if you already have one")
-    parser.add_argument("--rpid", help="comment id, for reply and like-comment")
+    parser.add_argument("--rpid", help="comment id, for reply, like-comment and del-comment")
     parser.add_argument("--message", help="text to send")
     parser.add_argument("--to", help="recipient mid, for dm")
     parser.add_argument("--folder", action="append", help="favourites folder mlid (repeatable)")
@@ -544,8 +595,11 @@ def main(argv: list, opener=None, sleeper=None, clock=None) -> int:
             raise WriteError("dm needs --to <mid> and --message", EXIT_USAGE)
         if args.operation in ("like", "coin", "fav") and not (args.bvid or args.aid):
             raise WriteError("--bvid (or --aid) is required", EXIT_USAGE)
-        if args.operation == "like-comment" and not (args.rpid and (args.bvid or args.aid)):
-            raise WriteError("like-comment needs --rpid and --bvid/--aid", EXIT_USAGE)
+        if args.operation in ("like-comment", "del-comment") and not (args.rpid and (args.bvid or args.aid)):
+            raise WriteError(f"{args.operation} needs --rpid and --bvid/--aid", EXIT_USAGE)
+        if args.operation == "del-comment" and args.undo:
+            raise WriteError("del-comment has no --undo: x/v2/reply/del offers no retraction, the comment is gone",
+                             EXIT_USAGE)
         cookie = load_cookie(args.cookie_file) if args.cookie_file else {}
         if not args.yes and not cookie:
             print("(dry run: no cookie supplied; a real send would need SESSDATA and bili_jct)")

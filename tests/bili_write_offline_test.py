@@ -262,6 +262,65 @@ class TestDeleteComment(unittest.TestCase):
         self.assertTrue(any(path == "/x/v2/reply/del" for path, _ in net.calls))
 
 
+class TestDeleteDynamic(unittest.TestCase):
+    """rm_dynamic: the legacy delete that pairs with the create this bundle already ships."""
+
+    def _routes(self, code=0):
+        # No `/x` prefix: the legacy dynamic endpoints live on api.vc.bilibili.com under
+        # /dynamic_svr/v1/dynamic_svr/…, the same family this bundle's `create` already posts to.
+        return {"/dynamic_svr/v1/dynamic_svr/rm_dynamic": {"code": code, "msg": "", "message": "",
+                                                           "data": {"_gt_": 0}}}
+
+    def test_dry_run_sends_nothing(self):
+        code, out, _, net, _ = run(["del-dynamic", "--dynamic-id", "1285959508177190920"], self._routes())
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertEqual(net.calls, [])
+        self.assertIn("del-dynamic", out)
+
+    def test_body_is_the_documented_triple_and_nothing_else(self):
+        code, _, _, net, _ = run(["del-dynamic", "--dynamic-id", "1285959508177190920", "--yes"], self._routes())
+        self.assertEqual(code, bw.EXIT_OK)
+        body = [b for p, b in net.calls if p == "/dynamic_svr/v1/dynamic_svr/rm_dynamic"][0]
+        self.assertEqual(body["dynamic_id"], "1285959508177190920")
+        self.assertEqual(body["csrf"], CSRF)
+        self.assertEqual(body["csrf_token"], CSRF)
+        self.assertEqual(set(body), {"dynamic_id", "csrf", "csrf_token"}, f"extra fields: {sorted(set(body) - {'dynamic_id', 'csrf', 'csrf_token'})}")
+
+    def test_already_deleted_is_named(self):
+        code, _, err, _, _ = run(["del-dynamic", "--dynamic-id", "1", "--yes"], self._routes(500404))
+        self.assertEqual(code, bw.EXIT_REFUSED)
+        self.assertIn("500404", err)
+        self.assertIn("already deleted", err)
+
+    def test_not_yours_is_named(self):
+        code, _, err, _, _ = run(["del-dynamic", "--dynamic-id", "1", "--yes"], self._routes(500406))
+        self.assertEqual(code, bw.EXIT_REFUSED)
+        self.assertIn("not yours", err)
+
+    def test_missing_id_is_a_usage_error_before_any_request(self):
+        code, _, err, net, _ = run(["del-dynamic", "--yes"], self._routes())
+        self.assertEqual(code, bw.EXIT_USAGE)
+        self.assertIn("--dynamic-id", err)
+        self.assertEqual(net.calls, [])
+
+    def test_no_undo_on_either_delete(self):
+        for op, extra in (("del-comment", ["--bvid", "BV1", "--rpid", "9"]), ("del-dynamic", ["--dynamic-id", "9"])):
+            code, _, err, net, _ = run([op] + extra + ["--undo", "--yes"], self._routes())
+            self.assertEqual(code, bw.EXIT_USAGE, op)
+            self.assertIn("no --undo", err)
+            self.assertEqual(net.calls, [], f"{op} must refuse before sending")
+
+    def test_no_read_back_is_stated_not_silently_claimed(self):
+        code, out, _, _, _ = run(["del-dynamic", "--dynamic-id", "9", "--yes"], self._routes())
+        self.assertEqual(code, bw.EXIT_OK)
+        self.assertIn("no read-back is attempted", out,
+                      "the output must not imply a verified removal")
+
+    def test_del_dynamic_has_a_pacing_floor(self):
+        self.assertIn("del-dynamic", bw.MIN_INTERVALS)
+        self.assertGreaterEqual(bw.MIN_INTERVALS["del-dynamic"], 3.0)
+
+
 class TestRiskAndCaptchaHandling(unittest.TestCase):
     def test_a_risk_code_aborts_and_later_calls_are_never_attempted(self):
         routes = {"/x/web-interface/archive/like": {"code": -412, "message": "request blocked"}}

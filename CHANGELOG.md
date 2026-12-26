@@ -23,6 +23,18 @@ Notable changes to this bundle. Dates are ISO 8601.
   are now refused, with a test asserting it through `git check-ignore`.
 
 ### Added
+- `bili_write.py del-dynamic --dynamic-id <id>`: the delete that makes a live write test survivable. Until
+  now the bundle could publish a dynamic and had no way to take it back, so every end-to-end run left
+  public residue on the operator's profile. Uses the legacy `dynamic_svr/rm_dynamic` endpoint — the same
+  family `create` posts to — with `dynamic_id`, `csrf`, `csrf_token` and nothing else. `500404` and
+  `500406` report what they mean (already deleted / not yours). No read-back is attempted, and the output
+  says so: listing one's own dynamics means the space-feed endpoint, a documented risk-control trigger, so
+  `code 0` is presented as the server's answer rather than as a verified absence.
+- The SKILL now states the asymmetry plainly, because it should be read *before* writing to a real account:
+  `comment`/`reply`/`like`/`fav`/`sign` are undoable, `coin` is not (no un-coin endpoint exists), and `dm`
+  recall is `msg_type=5` inside a documented **120 second** window whose recalled bodies the session
+  endpoint still returns. Two writes leave a mark this tool cannot take back.
+  Suite grows to 71; repository measures 359 across six suites.
 - `bili_write.py del-comment --bvid <bv> --rpid <id>`: the delete path `docs/api-notes.md` had already
   recorded but the bundle never shipped, so cleaning up a test comment meant doing it by hand in the app.
   The body carries `type`, `oid`, `rpid`, `csrf` and nothing else — sending `root` is what makes callers

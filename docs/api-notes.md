@@ -498,6 +498,10 @@ See Unknowns.
 
 ### Delete / drafts / like
 
+Implemented as `bili_write.py del-dynamic` (the legacy form below, because that is the family this
+bundle's `create` already posts to). The recall path under §7 is **not** implemented, and the 120-second
+window recorded there is the reason it is close to useless as cleanup.
+
 - `POST https://api.bilibili.com/x/dynamic/feed/operate/remove` — URL `csrf` (required),
   optional `platform`; JSON body `{dyn_id_str, dyn_type?, rid_str?}`. Codes `0`, `-101`, `-111`,
   `-400`, `4101001` 参数错误, `4101144` can only delete own dynamic.

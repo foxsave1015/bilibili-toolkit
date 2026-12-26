@@ -1,6 +1,7 @@
 """Check a DSH bundle's display resources and manifest consistency (no browser needed)."""
 import json
 import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 
@@ -109,8 +110,15 @@ for name in sorted(os.listdir(assets)) if os.path.isdir(assets) else []:
 
 with open(os.path.join(root, "cordis.patch.yml"), encoding="utf-8") as handle:
     patch_text = handle.read()
-if manifest["name"] not in patch_text:
-    problems.append("patch does not name the package")
+# `manifest["name"] not in patch_text` could never fail here: the package is `dsh-bilibili-toolkit`,
+# which is a substring of `@local/dsh-bilibili-toolkit`, so a patch inserting a row under a name no
+# installer can resolve still reported OK. Compare the inserted row names exactly.
+inserted = [next(g for g in groups if g) for groups in
+            re.findall(r"(?m)^\s*name:\s*'([^']+)'|^\s*name:\s*\"([^\"]+)\"|^\s*name:\s*(\S+)", patch_text)]
+if manifest["name"] not in inserted:
+    problems.append(f"patch inserts no row named {manifest['name']!r}; row names found: {inserted}")
+else:
+    print("patch row:", manifest["name"])
 
 print("\nRESULT:", "OK" if not problems else "PROBLEMS")
 for problem in problems:

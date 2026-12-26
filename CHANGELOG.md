@@ -2,6 +2,19 @@
 
 Notable changes to this bundle. Dates are ISO 8601.
 
+## [Unreleased]
+
+### Fixed
+- `cordis.patch.yml` inserted its plugin row as `@local/dsh-bilibili-toolkit` while the package is
+  `dsh-bilibili-toolkit`. Every install route here — npm, the market index, `git+…#<commit>` — puts the package
+  in `node_modules` under its own name, so the row resolved to nothing and the bundle mounted carrying no
+  skills. It had only ever loaded while some directory was linked into the profile under that stale `@local/`
+  name, which is why the defect survived every CI run: CI validates the index and the manifest, never a live mount.
+- `tests/bundle_check.py` was supposed to catch that and could not: it asserted `manifest["name"] not in
+  patch_text`, a **substring** test, and `dsh-bilibili-toolkit` sits inside `@local/dsh-bilibili-toolkit`. It now
+  reads the row names the patch actually inserts and compares them exactly, and has been shown red against the
+  old patch file.
+
 ## [1.6.6] - 2026-12-25
 
 ### Fixed

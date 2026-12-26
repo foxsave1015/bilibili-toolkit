@@ -514,6 +514,13 @@ window recorded there is the reason it is close to useless as cleanup.
   endpoint is idempotent, so `code 0` cannot distinguish "just removed" from "was already gone, or never
   existed". Do not treat it as proof of removal, and do not use a repeat call as a confirmation either.
   The transcribed `500404`/`500406` were not observed on this path.
+- Read-back channel for that delete: `GET api.bilibili.com/x/polymer/web-dynamic/v1/feed/space` with
+  `host_mid` (plus `timezone_offset=-480&features=itemOpusStyle`). Measured 2026-12-26 **with a logged-in
+  cookie and no WBI signature** — `code 0`, `data.items[].id_str`, `has_more`, `offset`. The upstream
+  `docs/dynamic/space.md` says an *unauthenticated* call needs `buvid3` + WBI + the `dm_img` risk set, and
+  warns the endpoint has "奇奇怪怪的校验"; the authenticated form behaved cleanly on one page. One page is
+  enough to confirm the id a moment earlier `create` returned, since it would head the feed. Implemented as
+  the `del-dynamic` read-back.
 - Drafts: `POST …/dynamic_draft/v1/dynamic_draft/publish_now` (`draft_id`, `csrf`),
   `POST …/dynamic_draft/rm_draft` (`draft_id`, `csrf_token`; code `4120015` system error).
 - Like/unlike: `POST x/dynamic/feed/dyn/thumb?csrf=` with JSON `{dyn_id_str, up}` where `up`

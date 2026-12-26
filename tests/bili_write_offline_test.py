@@ -265,11 +265,14 @@ class TestDeleteComment(unittest.TestCase):
 class TestDeleteDynamic(unittest.TestCase):
     """rm_dynamic: the legacy delete that pairs with the create this bundle already ships."""
 
-    def _routes(self, code=0):
-        # No `/x` prefix: the legacy dynamic endpoints live on api.vc.bilibili.com under
+    def _routes(self, code=0, feed_ids=()):
+        # No `/x` prefix on the delete: the legacy dynamic endpoints live on api.vc.bilibili.com under
         # /dynamic_svr/v1/dynamic_svr/…, the same family this bundle's `create` already posts to.
         return {"/dynamic_svr/v1/dynamic_svr/rm_dynamic": {"code": code, "msg": "", "message": "",
-                                                           "data": {"_gt_": 0}}}
+                                                           "data": {"_gt_": 0}},
+                "/x/polymer/web-dynamic/v1/feed/space": {"code": 0, "message": "0", "data": {
+                    "items": [{"id_str": str(i), "type": "DYNAMIC_TYPE_WORD"} for i in feed_ids],
+                    "has_more": False}}}
 
     def test_dry_run_sends_nothing(self):
         code, out, _, net, _ = run(["del-dynamic", "--dynamic-id", "1285959508177190920"], self._routes())
@@ -310,11 +313,34 @@ class TestDeleteDynamic(unittest.TestCase):
             self.assertIn("no --undo", err)
             self.assertEqual(net.calls, [], f"{op} must refuse before sending")
 
-    def test_no_read_back_is_stated_not_silently_claimed(self):
-        code, out, _, _, _ = run(["del-dynamic", "--dynamic-id", "9", "--yes"], self._routes())
+    def test_read_back_confirms_absence_from_the_space_feed(self):
+        code, out, _, net, _ = run(["del-dynamic", "--dynamic-id", "9", "--yes"],
+                                   self._routes(feed_ids=[111, 222]))
         self.assertEqual(code, bw.EXIT_OK)
-        self.assertIn("no read-back is attempted", out,
-                      "the output must not imply a verified removal")
+        self.assertIn("is absent from your space feed", out)
+        self.assertIn("has_more=False", out, "the note must state the scope it actually read")
+        feeds = [p for p, _ in net.calls if "feed/space" in p]
+        self.assertEqual(len(feeds), 1, "exactly one read-back request, no paging loop")
+
+    def test_still_in_the_feed_is_unverified_not_success(self):
+        code, out, _, _, _ = run(["del-dynamic", "--dynamic-id", "9", "--yes"],
+                                 self._routes(feed_ids=[9, 222]))
+        self.assertEqual(code, bw.EXIT_UNVERIFIED)
+        self.assertIn("STILL in your space feed", out)
+
+    def test_an_empty_feed_answer_is_not_read_as_a_deletion(self):
+        routes = self._routes()
+        routes["/x/polymer/web-dynamic/v1/feed/space"] = {"code": -352, "message": "risk"}
+        code, out, err, _, _ = run(["del-dynamic", "--dynamic-id", "9", "--yes"], routes)
+        self.assertIn(code, (bw.EXIT_RISK, bw.EXIT_UNVERIFIED))
+        self.assertNotIn("is absent", out, "a refused read must never print as confirmation")
+
+    def test_read_back_without_data_object_is_unverified(self):
+        routes = self._routes()
+        routes["/x/polymer/web-dynamic/v1/feed/space"] = {"code": 0, "message": "0", "data": None}
+        code, out, _, _, _ = run(["del-dynamic", "--dynamic-id", "9", "--yes"], routes)
+        self.assertEqual(code, bw.EXIT_UNVERIFIED)
+        self.assertIn("no data object", out)
 
     def test_del_dynamic_has_a_pacing_floor(self):
         self.assertIn("del-dynamic", bw.MIN_INTERVALS)

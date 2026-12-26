@@ -57,15 +57,24 @@ Notable changes to this bundle. Dates are ISO 8601.
   standing rule — stop on captcha, never solve — is unchanged. What it fixes is the case where the tool
   itself was the reason a warning escalated. Eleven tests cover the record, the pre-request hold, expiry,
   doubling, the cap, both flags and the state-adjacent default; measured totals are now 351 across six suites.
+- **`del-dynamic` got a real read-back instead of an apology.** The earlier note said "no read-back is
+  attempted" because the obvious channel — listing one's own dynamics — was assumed to be the risky space
+  endpoint. It is not, at least not when authenticated: `x/polymer/web-dynamic/v1/feed/space?host_mid=…`
+  answered `code 0` on the first try with a plain cookie and **no WBI signature** (the dated measurement is
+  now in `docs/api-notes.md`). A delete is therefore confirmed by absence from your own feed, and the note
+  states how many items were read and whether more pages exist, so the claim cannot be over-read. A cookie
+  without `DedeUserID` is refused up front, since without it there is nothing to read back against.
+  Four tests cover confirmed-absent, still-present, a refused feed, and a `data: null` answer. Dropping the
+  verify hook turns 4 red; treating a present item as deleted turns 1; accepting a refused feed as proof
+  turns 1 — then the file restores and the suite is green. Suite 74, repository 362 across six suites.
 
 ### Fixed
 - Measured behaviour that contradicts the transcription it was built from: a **repeat** `del-dynamic` of the
   same id answers `code 0` / `data: {}`, not the documented `500404`. `rm_dynamic` is idempotent, so `code 0`
   proves acceptance and nothing more — not removal, and a second call is not a confirmation either. Recorded
-  in `docs/api-notes.md` (live measurement, 2026-12-26) and reflected in the bili-write SKILL, which now
-  states the resulting status honestly: accepted, not verified. Fetching `t.bilibili.com/<id>` with an
-  authenticated session was also tried and returned a ~4 KB SPA shell carrying no verdict, so it is written
-  down as non-evidence rather than left as a tempting suggestion.
+  in `docs/api-notes.md` (live measurement, 2026-12-26). Fetching `t.bilibili.com/<id>` with an authenticated
+  session returned a ~4 KB SPA shell carrying no verdict, so it is written down as non-evidence rather than
+  left as a tempting suggestion.
 - `cordis.patch.yml` inserted its plugin row as `@local/dsh-bilibili-toolkit` while the package is
   `dsh-bilibili-toolkit`. Every install route here — npm, the market index, `git+…#<commit>` — puts the package
   in `node_modules` under its own name, so the row resolved to nothing and the bundle mounted carrying no

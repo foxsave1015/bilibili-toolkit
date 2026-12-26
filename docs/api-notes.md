@@ -239,6 +239,32 @@ Adjacent operations in the same file, same parameter shape: `x/v2/reply/del` (`-
 `12022` already deleted), `x/v2/reply/top` (`12029`, `12030`), `x/v2/reply/report`
 (`reason` codes 0-17, `12008` already reported, `12019` reporting too fast).
 
+### 3b. Deleting a comment — now implemented as `del-comment`
+
+`POST https://api.bilibili.com/x/v2/reply/del` — form body. Cookie (`SESSDATA`) required.
+Source: `docs/comment/action.md §删除评论` (mirror of `pskdje/bilibili-API-collect`, upstream taken down 2026-01).
+
+| Parameter | Type | Required | Meaning |
+| --------- | ---- | -------- | ------- |
+| `type` | num | yes | comment-area code; `1` for a video thread |
+| `oid` | num | yes | the **avid**, not the bvid |
+| `rpid` | num | yes | comment to remove |
+| `csrf` | str | yes | = `bili_jct` |
+
+That is the complete list. There is no `root` field here, and passing one is the classic way to make the
+endpoint answer `-404` and have the caller conclude the comment had moved. Only your own comment, or a
+comment in a thread you moderate, can be deleted.
+
+Codes: `0`; `-101`, `-102`, `-111`, `-400`, `-403 权限不足`, `-404`, `-509`; `12002` comments closed,
+`12006` no such comment, `12009` bad type, `12022` already deleted. No retraction flag exists on this
+endpoint, unlike `/action` (`action=0`) and `archive/like` (`like=2`), so a delete is final from the
+client's side.
+
+Read-back: the same three channels as posting, used inverted. Counting which channels actually answered
+matters — "the feeds would not read" and "the feeds read and the comment was absent" are different findings,
+and collapsing them would report a blocked read as a confirmed deletion. A first-page miss is stated as
+scoped to the pages those channels serve, not as proof of removal.
+
 ## 4. Video like / unlike
 
 `POST https://api.bilibili.com/x/web-interface/archive/like` — form body. Cookie (`SESSDATA`)

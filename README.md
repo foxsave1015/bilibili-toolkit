@@ -138,11 +138,11 @@ URLs contain a signed `auth_key`.
 
 ## Tests
 
-326 offline tests across six suites, no network and no account required.
+338 offline tests across six suites, no network and no account required.
 
 ```sh
 python -B tests/bili_offline_test.py      # 130 tests: reading, signing, classification, cookie safety, portability
-python -B tests/bili_write_offline_test.py  # 51 tests: refusals, pacing, redaction, read-back chain, folder shape, sign cross-check
+python -B tests/bili_write_offline_test.py  # 63 tests: refusals, pacing, redaction, read-back chain, folder shape, sign cross-check
 python -B tests/bili_login_offline_test.py  # 33 tests: header capture, two-layer status, no credential in output
 python -B tests/bili_live_offline_test.py   # 25 tests: 16-byte framing, zlib, id kinds, auth timing
 python -B tests/bili_post_offline_test.py   # 30 tests: the poster, its dry-run default and read-back

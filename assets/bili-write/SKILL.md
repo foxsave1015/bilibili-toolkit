@@ -27,11 +27,17 @@ call starts answering `-404`. It only removes **your own** comment, or a comment
 There is no retraction on that endpoint, so `--undo` is refused locally and the delete is permanent.
 
 `del-dynamic` takes `--dynamic-id <the id create printed>` and posts `dynamic_id`, `csrf`, `csrf_token` to
-the legacy `rm_dynamic` endpoint that this bundle's own `create` pairs with. `500404` means already deleted,
-`500406` means it is not your dynamic. **No read-back is attempted**: the bundle ships no way to list your
-own dynamics, and the space-feed endpoint is a documented risk-control trigger, so confirming removal would
-cost a risky request. `code 0` is the server's answer, not a verified absence — say so out loud rather than
-printing "deleted".
+the legacy `rm_dynamic` endpoint that this bundle's own `create` pairs with. `500406` means it is not your
+dynamic. **No read-back is attempted**: the bundle ships no way to list your own dynamics, and the
+space-feed endpoint is a documented risk-control trigger, so confirming removal would cost a risky request.
+
+Measured live on 2026-12-26, and it changed what this tool is allowed to claim: deleting an own text dynamic
+returned `code 0` / `data: {}`, and a **second** delete of the same id returned `code 0` / `data: {}` again —
+not the documented `500404`. The endpoint is idempotent, so `code 0` cannot distinguish "just removed" from
+"already gone, or never existed", and calling it twice is not a confirmation either. Fetching
+`https://t.bilibili.com/<id>` with an authenticated cookie returned a ~4 KB SPA shell with no
+server-rendered verdict, so that is not evidence either. The honest status after a delete is **accepted, not
+verified** — check the app if it matters.
 
 ### Cleaning up after a live test is only partly possible
 

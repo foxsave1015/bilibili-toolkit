@@ -509,6 +509,11 @@ window recorded there is the reason it is close to useless as cleanup.
 - Legacy `POST api.vc.bilibili.com/dynamic_svr/v1/dynamic_svr/rm_dynamic` — form
   `{dynamic_id, csrf_token, csrf}`; codes `0`, `-101`, `500404` already deleted,
   `500406` not yours. `docs/dynamic/action.md §删除动态 (旧版)`.
+  **Live measurement 2026-12-26:** deleting an own text dynamic returned `code 0` with `data: {}`, and a
+  *second* delete of the same `dynamic_id` returned `code 0` / `data: {}` again — **not** `500404`. The
+  endpoint is idempotent, so `code 0` cannot distinguish "just removed" from "was already gone, or never
+  existed". Do not treat it as proof of removal, and do not use a repeat call as a confirmation either.
+  The transcribed `500404`/`500406` were not observed on this path.
 - Drafts: `POST …/dynamic_draft/v1/dynamic_draft/publish_now` (`draft_id`, `csrf`),
   `POST …/dynamic_draft/rm_draft` (`draft_id`, `csrf_token`; code `4120015` system error).
 - Like/unlike: `POST x/dynamic/feed/dyn/thumb?csrf=` with JSON `{dyn_id_str, up}` where `up`

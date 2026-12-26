@@ -15,3 +15,14 @@ Thumbs.db
 # scratch cookie/config files a suite or script may create in the working tree
 .tmp-*
 *.tmp-cookie.txt
+
+# A cookie file is a password, and this repository is public. bili-login's own documentation tells people
+# to write `bili-cookies.txt` in the working tree, and a wide `git add` has staged a cookie here before.
+# Guard the shape rather than one sample name; tests/bili_offline_test.py asserts these stay ignored.
+bili-cookies.txt
+bili-cookies.txt.refresh
+cookies.txt
+cookie-*.txt
+*.cookies.txt
+*.cookie.txt
+*.txt.refresh

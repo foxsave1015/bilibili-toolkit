@@ -96,6 +96,110 @@ class FeedCase(unittest.TestCase):
             return json.load(handle)
 
 
+class TestRiskCooldown(FeedCase):
+    """The wait the platform asked for has to outlive the process that heard it.
+
+    bili_feed already stops the current run on a risk code. The hole was the next command: a fresh
+    process had no memory of the refusal and would walk straight back into a cooling-down endpoint,
+    which is exactly how a warning becomes a restriction. These tests pin the memory, and pin that the
+    hold happens **before** the first request.
+    """
+
+    def cooldown(self):
+        return os.path.join(self.tmp.name, "cooldown.json")
+
+    def seed(self, record):
+        with open(self.cooldown(), "w", encoding="utf-8") as handle:
+            json.dump(record, handle)
+
+    def run_with(self, net, argv):
+        return run(bili_feed, argv + ["--state", self.state, "--cooldown-file", self.cooldown()],
+                   opener=net, sleeper=Sleeper(), clock=lambda: 1700000000)
+
+    def test_a_risk_answer_records_the_wait(self):
+        net = self.base_routes()
+        net.route(FEED_PATH, {"code": -412, "message": "request blocked"})
+        result = self.run_with(net, ["run", "--cookie-file", self.cookie])
+        self.assertEqual(result.code, bili_feed.EXIT_RISK)
+        with open(self.cooldown(), encoding="utf-8") as handle:
+            record = json.load(handle)
+        self.assertEqual(record["strikes"], 1)
+        self.assertEqual(record["code"], -412)
+        self.assertEqual(record["until"], 1700000000 + bili_feed.COOLDOWN_BASE_S,
+                         "the recorded window must be derived from the refusal, not written ad hoc")
+
+    def test_the_next_start_is_held_back_before_any_request(self):
+        self.seed({"strikes": 1, "code": -352, "since": 1699999000,
+                   "until": 1700000000 + 600, "window_seconds": 900})
+        net = self.base_routes()
+        result = self.run_with(net, ["run", "--cookie-file", self.cookie])
+        self.assertEqual(net.paths(), [], "the wait must stop the run before the first byte leaves")
+        self.assertEqual(result.code, bili_feed.EXIT_RISK)
+        self.assertIn("holding off", result.combined)
+
+    def test_an_expired_wait_does_not_block(self):
+        self.seed({"strikes": 1, "code": -352, "since": 1699990000, "until": 1699990900,
+                   "window_seconds": 900})
+        net = self.base_routes()
+        self.run_with(net, ["run", "--cookie-file", self.cookie])
+        self.assertNotEqual(net.paths(), [], "an expired record must not hold the operator hostage")
+
+    def test_repeated_refusals_widen_the_wait(self):
+        self.assertEqual(bili_feed.cooldown_window(1), bili_feed.COOLDOWN_BASE_S)
+        self.assertEqual(bili_feed.cooldown_window(2), bili_feed.COOLDOWN_BASE_S * 2)
+        self.assertEqual(bili_feed.cooldown_window(3), bili_feed.COOLDOWN_BASE_S * 4)
+
+    def test_the_window_is_capped(self):
+        self.assertEqual(bili_feed.cooldown_window(40), bili_feed.COOLDOWN_MAX_S)
+        self.assertLessEqual(bili_feed.cooldown_window(0), bili_feed.COOLDOWN_BASE_S)
+
+    def test_zero_strikes_record_reads_as_clear(self):
+        self.assertEqual(bili_feed.cooldown_remaining(os.path.join(self.tmp.name, "absent.json"),
+                                                      1700000000), (0, {}))
+
+    def test_ignore_cooldown_sends_anyway(self):
+        self.seed({"strikes": 1, "code": -352, "since": 1699999000,
+                   "until": 1700000000 + 600, "window_seconds": 900})
+        net = self.base_routes()
+        result = self.run_with(net, ["run", "--cookie-file", self.cookie, "--ignore-cooldown"])
+        self.assertNotEqual(net.paths(), [], "--ignore-cooldown is the explicit override")
+        self.assertNotEqual(result.code, bili_feed.EXIT_RISK,
+                            "the override must not be reported as a refusal by the wait")
+
+    def test_reset_lifts_the_wait(self):
+        self.seed({"strikes": 3, "code": -412, "since": 1699999000,
+                   "until": 1700000000 + 7200, "window_seconds": 7200})
+        net = self.base_routes()
+        self.run_with(net, ["run", "--cookie-file", self.cookie, "--reset-cooldown"])
+        self.assertNotEqual(net.paths(), [], "--reset-cooldown must actually lift the block")
+        with open(self.cooldown(), encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle), {})
+
+    def test_the_default_wait_travels_with_the_state_file(self):
+        """A bare working-tree default would collide between accounts and appear in a repo.
+
+        This was the first version's bug: the record landed in the current directory, so one test's
+        refusal held every later test in the suite hostage.
+        """
+        net = self.base_routes()
+        net.route(FEED_PATH, {"code": -509, "message": "over the limit"})
+        result = run(bili_feed, ["run", "--state", self.state, "--cookie-file", self.cookie],
+                     opener=net, sleeper=Sleeper(), clock=lambda: 1700000000)
+        self.assertEqual(result.code, bili_feed.EXIT_RISK)
+        self.assertTrue(os.path.exists(self.state + ".cooldown"),
+                        "the wait belongs beside the account it was recorded for")
+        self.assertFalse(os.path.exists("bili-feed-cooldown.json"),
+                         "nothing may be written into the working tree by default")
+
+    def test_status_shows_the_wait(self):
+        self.seed({"strikes": 2, "code": -509, "since": 1699999000,
+                   "until": 1700000000 + 1800, "window_seconds": 1800})
+        net = self.base_routes()
+        result = self.run_with(net, ["status", "--cookie-file", self.cookie])
+        self.assertIn("risk cooldown", result.combined)
+        self.assertIn("1800s still held back", result.combined)
+
+
 class TestRun(FeedCase):
     def test_run_without_cookie_exits_needs(self):
         net = self.base_routes()

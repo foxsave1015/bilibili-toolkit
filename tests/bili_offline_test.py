@@ -1074,6 +1074,22 @@ class TestCookieFilesCannotBeCommitted(unittest.TestCase):
         self.assertIn("bili-cookies.txt.refresh", self.GUARDED,
                       "login also writes a refresh token next to the cookies")
 
+    def test_feed_run_artifacts_are_refused_by_git(self):
+        """`bili_feed.py --state` defaults to a working-tree file holding one account's history.
+
+        That file is a behavioural dossier — bound mid, seen/watched/commented, the learned interest
+        profile — so committing it leaks even though it carries no credential.
+        """
+        git = shutil.which("git")
+        if git is None:
+            self.skipTest("no git in this environment to ask")
+        for name in ("bili-feed-state.json", "bili-feed-cooldown.json", "bili-feed-profile.json"):
+            proc = subprocess.run([git, "check-ignore", "-q", "--no-index", name],
+                                  cwd=str(bili_fake_net.REPO_ROOT), capture_output=True)
+            self.assertEqual(proc.returncode, 0,
+                             f"{name} is not gitignored: a `git add -A` would publish one account's "
+                             f"browsing history")
+
 
 if __name__ == "__main__":
     import bili_post_offline_test

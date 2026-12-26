@@ -20,6 +20,8 @@ import json
 import os
 import re
 import shlex
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1039,6 +1041,38 @@ class TestShippedFilesArePortable(unittest.TestCase):
                 # gitignored, and not part of any install - so the check targets the bundle payload.
                 (bili_fake_net.BUNDLE_DIR / "assets").rglob("__pycache__"))
         self.assertEqual(stray, [])
+
+
+class TestCookieFilesCannotBeCommitted(unittest.TestCase):
+    """A cookie file is a password, and this repository is public.
+
+    `bili-login` documents writing `bili-cookies.txt` into the working tree, and a wide `git add` has
+    staged a session file here before. So the ignore rule is asserted, not trusted: this test fails the
+    same way the accident would happen — by git agreeing to take the file.
+    """
+
+    GUARDED = ("bili-cookies.txt", "bili-cookies.txt.refresh", "cookies.txt",
+               "cookie-goblin.txt", "session.cookies.txt", "my.cookie.txt")
+
+    def test_documented_cookie_names_are_refused_by_git(self):
+        git = shutil.which("git")
+        if git is None:
+            self.skipTest("no git in this environment to ask")
+        for name in self.GUARDED:
+            proc = subprocess.run([git, "check-ignore", "-q", "--no-index", name],
+                                  cwd=str(bili_fake_net.REPO_ROOT), capture_output=True)
+            self.assertEqual(proc.returncode, 0,
+                             f"{name} is not gitignored: `git add -A` would stage a live session "
+                             f"into a public repository")
+
+    def test_the_guarded_name_matches_what_the_docs_tell_people_to_write(self):
+        """If the documented default output name changes, the ignore rule has to move with it."""
+        text = (bili_fake_net.BUNDLE_DIR / "assets" / "bili-login" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("--out bili-cookies.txt", text,
+                      "bili-login's example default changed; update .gitignore and GUARDED together")
+        self.assertIn("bili-cookies.txt", self.GUARDED)
+        self.assertIn("bili-cookies.txt.refresh", self.GUARDED,
+                      "login also writes a refresh token next to the cookies")
 
 
 if __name__ == "__main__":

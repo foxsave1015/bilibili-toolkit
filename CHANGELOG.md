@@ -4,6 +4,19 @@ Notable changes to this bundle. Dates are ISO 8601.
 
 ## [Unreleased]
 
+### Security
+- `.gitignore` now refuses the cookie filenames this bundle tells people to create. `bili-login`'s own
+  example writes `bili-cookies.txt` (plus `bili-cookies.txt.refresh`) into the working tree, and none of
+  those names were ignored — `git add -A --dry-run` answered `add 'bili-cookies.txt'`, in a public
+  repository. Two tests now assert the rule through `git check-ignore` and pin the guarded name to the one
+  printed in the documentation, so renaming either half breaks the suite; removing the guard was
+  demonstrated to turn exactly that test red. Measured after this change: 340 tests across six suites.
+- The credential/machine-path gate in CI stopped walking a hand-written list of roots (`assets`, `locale`,
+  `index.js`, `package.json`, `README.md`) — a list that quietly stopped covering the tree the day new
+  top-level documents landed. It now scans what `git ls-files` would publish, excluding only `tests/` and
+  `docs/`, which deliberately hold fake cookies and placeholder endpoint examples. The pattern set gained
+  `bili_jct=` next to `SESSDATA=`.
+
 ### Added
 - `bili_write.py del-comment --bvid <bv> --rpid <id>`: the delete path `docs/api-notes.md` had already
   recorded but the bundle never shipped, so cleaning up a test comment meant doing it by hand in the app.

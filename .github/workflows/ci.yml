@@ -99,25 +99,37 @@ jobs:
         shell: bash
         run: |
           python <<'PY'
-          import pathlib, re, sys
-          roots = ['assets', 'locale', 'index.js', 'package.json', 'README.md']
+          import pathlib, re, subprocess, sys
+          # Scan whatever git would publish, not a hand-named list of roots: that list silently stopped
+          # covering the tree the day new top-level documents landed in it.
+          listing = subprocess.run(['git', 'ls-files', '-z'], capture_output=True)
+          if listing.returncode == 0:
+              # tests/ and docs/ hold fake cookies (`SESSDATA=…`) and endpoint examples with placeholder
+              # values, which is the exact shape this pattern hunts for elsewhere, so they are excluded
+              # by hand rather than by hoping the fixtures stay shaped like fixtures.
+              files = [pathlib.Path(n) for n in listing.stdout.decode('utf-8', 'replace').split('\0')
+                       if n and not n.startswith(('tests/', 'docs/'))]
+          else:
+              roots = ['assets', 'locale', 'index.js', 'package.json', 'README.md']
+              files = [p for root in roots
+                       for p in ([pathlib.Path(root)] if pathlib.Path(root).is_file()
+                                 else pathlib.Path(root).rglob('*'))]
           bad = []
           patterns = [
               (r'C:\\Users\\', 'windows home path'),
               (r'/home/[a-z0-9_-]+', 'unix home path'),
               (r'SESSDATA=[A-Za-z0-9]', 'a cookie value, not a name'),
+              (r'bili_jct=[A-Za-z0-9]', 'a csrf value, not a name'),
           ]
-          for root in roots:
-              p = pathlib.Path(root)
-              for f in ([p] if p.is_file() else p.rglob('*')):
-                  if not f.is_file():
-                      continue
-                  text = f.read_text(encoding='utf-8-sig', errors='ignore')
-                  for pattern, label in patterns:
-                      if re.search(pattern, text):
-                          bad.append(f'{f}: {label}')
+          for f in files:
+              if not f.is_file():
+                  continue
+              text = f.read_text(encoding='utf-8-sig', errors='ignore')
+              for pattern, label in patterns:
+                  if re.search(pattern, text):
+                      bad.append(f'{f}: {label}')
           if bad:
               print('\n'.join(bad))
               sys.exit(1)
-          print('no machine paths or cookie values found in shipped files')
+          print(f'no machine paths or cookie values found in {len(files)} publishable files')
           PY

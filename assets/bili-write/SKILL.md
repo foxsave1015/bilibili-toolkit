@@ -5,7 +5,7 @@ description: Write to Bilibili with the user's own logged-in account — comment
 
 # Bilibili writes
 
-Nine interactions, all against the web endpoints, all **dry-run unless you pass `--yes`**.
+Ten interactions, all against the web endpoints, all **dry-run unless you pass `--yes`**.
 
 ```sh
 python assets/bili-write/scripts/bili_write.py comment       --bvid BV1GJ411x7h7 --message "写得好"
@@ -17,6 +17,7 @@ python assets/bili-write/scripts/bili_write.py coin          --bvid BV1GJ411x7h7
 python assets/bili-write/scripts/bili_write.py fav           --bvid BV1GJ411x7h7 --list-folders
 python assets/bili-write/scripts/bili_write.py fav           --bvid BV1GJ411x7h7 --folder 12345678
 python assets/bili-write/scripts/bili_write.py dynamic       --message "今天跑了个新实验"
+python assets/bili-write/scripts/bili_write.py del-dynamic   --dynamic-id 1285959508177190920
 python assets/bili-write/scripts/bili_write.py dm            --to 486906719 --message "hello"
 python assets/bili-write/scripts/bili_write.py sign          --text "新签名"
 ```
@@ -24,6 +25,29 @@ python assets/bili-write/scripts/bili_write.py sign          --text "新签名"
 `del-comment` needs `type`, `oid`, `rpid` and `csrf` and nothing else — sending a `root` field is how the
 call starts answering `-404`. It only removes **your own** comment, or a comment in a thread you moderate.
 There is no retraction on that endpoint, so `--undo` is refused locally and the delete is permanent.
+
+`del-dynamic` takes `--dynamic-id <the id create printed>` and posts `dynamic_id`, `csrf`, `csrf_token` to
+the legacy `rm_dynamic` endpoint that this bundle's own `create` pairs with. `500404` means already deleted,
+`500406` means it is not your dynamic. **No read-back is attempted**: the bundle ships no way to list your
+own dynamics, and the space-feed endpoint is a documented risk-control trigger, so confirming removal would
+cost a risky request. `code 0` is the server's answer, not a verified absence — say so out loud rather than
+printing "deleted".
+
+### Cleaning up after a live test is only partly possible
+
+Plan for this before you write to a real account, because the gap is asymmetric:
+
+| operation | can it be undone |
+|---|---|
+| `comment` / `reply` | yes — `del-comment` (added here) |
+| `like`, `like-comment`, `fav` | yes — `--undo` on the same endpoint |
+| `sign` | yes — set it back; the docs say the change enters a review queue, so it may not apply instantly |
+| `del-dynamic` | the deletion itself is final, but it is how you remove a test `dynamic` |
+| `coin` | **no** — there is no un-coin endpoint; coins spent are spent |
+| `dm` | **almost never** — recall is `msg_type=5` carrying the target's `msg_key`, and the documented window is **120 seconds**; and `docs/api-notes.md` §7 records that the session endpoint still returns recalled bodies (`msg_status=1`), so recall is not a cleanup mechanism |
+
+So a private message and a coin are the two writes that leave a mark you cannot take back with this tool.
+Send them deliberately, to your own second account if you want a live test at all.
 
 Add `--cookie-file <path>` to perform anything real. **Point at a file path; never paste a cookie into
 the conversation.** `SESSDATA`, `bili_jct` and `DedeUserID` are all required for various operations and

@@ -61,6 +61,7 @@ FAV_FOLDERS = ("/x/v3/fav/folder/created/list-all", "list-folders")
 FAVED_CHECK = ("/x/v2/fav/video/favoured", "favoured")
 COINS_CHECK = ("/x/web-interface/archive/coins", "coins")
 DYNAMIC_CREATE = ("/dynamic_svr/v1/dynamic_svr/create", "dynamic")
+DYNAMIC_REMOVE = ("/dynamic_svr/v1/dynamic_svr/rm_dynamic", "del-dynamic")
 DM_SEND = ("/web_im/v1/web_im/send_msg", "dm")
 SIGN_UPDATE = ("/x/member/web/sign/update", "sign")
 ACCOUNT_READ = ("/x/member/web/account", "account")
@@ -82,12 +83,17 @@ COMMENT_STATE_CODES = {-403: "not your comment, and not a thread you moderate",
                        12006: "no such comment",
                        12009: "bad comment-area type",
                        12022: "already deleted"}
+# api-notes.md §Delete/drafts/like: the legacy rm_dynamic codes.
+DYNAMIC_STATE_CODES = {4101001: "parameter error",
+                       4101144: "you can only delete your own dynamic",
+                       500404: "already deleted",
+                       500406: "that dynamic is not yours"}
 
 MIN_INTERVALS = {"comment": 30.0, "reply": 30.0, "dynamic": 20.0, "dm": 10.0,
                  "like": 3.0, "like-comment": 3.0, "coin": 3.0, "fav": 3.0, "sign": 10.0,
                  # No documented floor for del. Chosen to match the comment family it operates on, and
                  # labelled as a choice rather than a citation.
-                 "del-comment": 10.0}
+                 "del-comment": 10.0, "del-dynamic": 10.0}
 
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/124.0.0.0 Safari/537.36")
@@ -277,7 +283,8 @@ class Client:
         if code in CREDIT_CODES:
             raise WriteError(f"{path}: {CREDIT_CODES[code]}", EXIT_COOKIE if code == -101 else EXIT_REFUSED)
         if code != 0:
-            detail = COMMENT_STATE_CODES.get(code) or body.get("message") or "no message"
+            detail = (COMMENT_STATE_CODES.get(code) or DYNAMIC_STATE_CODES.get(code)
+                      or body.get("message") or "no message")
             raise WriteError(f"{path}: refused with code {code} ({detail})", EXIT_REFUSED)
         return body
 
@@ -525,6 +532,20 @@ def cmd_dynamic(client: Client, cookie: dict, args, do_send: bool) -> int:
                               "so a non-zero code here is reported as a refusal with the server message")
 
 
+def cmd_del_dynamic(client: Client, cookie: dict, args, do_send: bool) -> int:
+    cookie_field(cookie, "SESSDATA", do_send)
+    csrf = cookie_field(cookie, "bili_jct", do_send)
+    # api-notes §Delete/drafts/like: the legacy endpoint this bundle's own `create` pairs with.
+    # It carries csrf twice (csrf and csrf_token); `create` does the same, so the asymmetry is the
+    # server's, not ours to normalise.
+    body = {"dynamic_id": str(args.dynamic_id), "csrf": csrf, "csrf_token": csrf}
+    note = ("no read-back is attempted: this bundle ships no way to list your own dynamics, and the space "
+            "feed endpoint is a documented risk-control trigger, so confirming removal would cost a risky "
+            "call. `code 0` is the server's answer, not a verified absence. 500404 says already deleted, "
+            "500406 that the dynamic is not yours.")
+    return perform(client, VC_API, DYNAMIC_REMOVE, body, args.operation, do_send, quiet_note=note)
+
+
 def cmd_dm(client: Client, cookie: dict, args, do_send: bool) -> int:
     cookie_field(cookie, "SESSDATA", do_send)
     mid = cookie.get("DedeUserID")
@@ -557,8 +578,8 @@ def cmd_sign(client: Client, cookie: dict, args, do_send: bool) -> int:
 
 
 HANDLERS = {"comment": cmd_comment, "reply": cmd_comment, "like": cmd_like, "like-comment": cmd_like_comment,
-            "coin": cmd_coin, "fav": cmd_fav, "dynamic": cmd_dynamic, "dm": cmd_dm, "sign": cmd_sign,
-            "del-comment": cmd_del_comment}
+            "coin": cmd_coin, "fav": cmd_fav, "dynamic": cmd_dynamic, "del-dynamic": cmd_del_dynamic,
+            "dm": cmd_dm, "sign": cmd_sign, "del-comment": cmd_del_comment}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -572,6 +593,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--rpid", help="comment id, for reply, like-comment and del-comment")
     parser.add_argument("--message", help="text to send")
     parser.add_argument("--to", help="recipient mid, for dm")
+    parser.add_argument("--dynamic-id", help="dynamic id, for del-dynamic (the value create printed)")
     parser.add_argument("--folder", action="append", help="favourites folder mlid (repeatable)")
     parser.add_argument("--list-folders", action="store_true", help="print your folders and exit")
     parser.add_argument("--undo", action="store_true", help="reverse the operation (documented as a flag on the same endpoint)")
@@ -597,9 +619,11 @@ def main(argv: list, opener=None, sleeper=None, clock=None) -> int:
             raise WriteError("--bvid (or --aid) is required", EXIT_USAGE)
         if args.operation in ("like-comment", "del-comment") and not (args.rpid and (args.bvid or args.aid)):
             raise WriteError(f"{args.operation} needs --rpid and --bvid/--aid", EXIT_USAGE)
-        if args.operation == "del-comment" and args.undo:
-            raise WriteError("del-comment has no --undo: x/v2/reply/del offers no retraction, the comment is gone",
-                             EXIT_USAGE)
+        if args.operation == "del-dynamic" and not args.dynamic_id:
+            raise WriteError("del-dynamic needs --dynamic-id <the id create printed>", EXIT_USAGE)
+        if args.operation in ("del-comment", "del-dynamic") and args.undo:
+            raise WriteError(f"{args.operation} has no --undo: neither endpoint offers a retraction, "
+                             "the removal is final", EXIT_USAGE)
         cookie = load_cookie(args.cookie_file) if args.cookie_file else {}
         if not args.yes and not cookie:
             print("(dry run: no cookie supplied; a real send would need SESSDATA and bili_jct)")

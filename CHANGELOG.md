@@ -16,6 +16,11 @@ Notable changes to this bundle. Dates are ISO 8601.
   top-level documents landed. It now scans what `git ls-files` would publish, excluding only `tests/` and
   `docs/`, which deliberately hold fake cookies and placeholder endpoint examples. The pattern set gained
   `bili_jct=` next to `SESSDATA=`.
+- Same class, different payload: `bili_feed.py` writes its `--state` file (default `bili-feed-state.json`)
+  into the working tree, and that file holds the bound account mid, the seen/watched/commented history and
+  the learned interest profile. It carried no credential, so nothing flagged it, and it was not ignored — a
+  wide `git add` would have published one account's browsing history. `bili-feed-*.json` and `*.cooldown`
+  are now refused, with a test asserting it through `git check-ignore`.
 
 ### Added
 - `bili_write.py del-comment --bvid <bv> --rpid <id>`: the delete path `docs/api-notes.md` had already
@@ -28,6 +33,18 @@ Notable changes to this bundle. Dates are ISO 8601.
   Three mutations of this behaviour were run against the suite to prove the new assertions fail — adding a
   `root` field, dropping the answered-channel guard, and letting an unread feed count as a deletion each
   turn exactly one test red. The suite grows to 63 tests, the repository to 338.
+- **Cross-run risk cooldown in `bili-feed`.** The loop already honoured the platform's rule that a risk
+  answer is terminal *inside one run* — `docs/api-notes.md` says retrying `-412`/`-509`/`-799` makes it
+  worse, and `bili_feed` even tells the operator to wait several minutes. It had no memory, so the operator's
+  next command was a fresh process that walked straight back into a cooling-down endpoint. A refusal is now
+  recorded beside the account's state file (`<state>.cooldown`), and the next start refuses **before sending
+  a byte**, naming the code, the strike count and the seconds remaining; consecutive refusals double the
+  window up to a day. `status` prints the wait, `--reset-cooldown` lifts it, `--ignore-cooldown` is the
+  explicit and discouraged override.
+  This is backoff, not evasion: nothing here touches a captcha, a voucher, a fingerprint or a proxy, and the
+  standing rule — stop on captcha, never solve — is unchanged. What it fixes is the case where the tool
+  itself was the reason a warning escalated. Eleven tests cover the record, the pre-request hold, expiry,
+  doubling, the cap, both flags and the state-adjacent default; measured totals are now 351 across six suites.
 
 ### Fixed
 - `cordis.patch.yml` inserted its plugin row as `@local/dsh-bilibili-toolkit` while the package is

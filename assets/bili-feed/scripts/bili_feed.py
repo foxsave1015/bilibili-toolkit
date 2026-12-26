@@ -154,6 +154,44 @@ def today(now: float | None = None) -> str:
 # --------------------------------------------------------------------------- transport
 
 
+# --------------------------------------------------------------------------- risk-cooldown memory
+#
+# The platform's own guidance, recorded in docs/api-notes.md §Risk controls, is that a risk-control answer
+# is terminal: `-412` means the client is already flagged and `-509`/`-799` that the caller is over the
+# limit, and retrying makes it worse. bili_feed has always honoured that *inside one run*. This extends it
+# across runs, because the operator's next command is a fresh process and would otherwise walk straight
+# back into a cooling-down endpoint. It is a self-imposed wait, not a way around anything: the only effect
+# is that we send fewer requests when the platform has already said no.
+
+COOLDOWN_BASE_S = 900      # 15 minutes after the first refusal
+COOLDOWN_MAX_S = 86400     # a day, and no further doubling beyond that
+
+
+def cooldown_window(strikes: int) -> int:
+    """Exponential backoff on consecutive risk answers, capped at a day."""
+    return min(COOLDOWN_BASE_S * (2 ** max(0, int(strikes) - 1)), COOLDOWN_MAX_S)
+
+
+def cooldown_remaining(path: str, now: float) -> tuple[int, dict]:
+    """(seconds still held back, the record that says why). Expired records read as clear."""
+    record = read_json(path, {})
+    if not record:
+        return 0, record
+    until = float(record.get("until") or 0)
+    return (int(max(0.0, until - float(now))), record)
+
+
+def note_risk(path: str, code, now: float) -> dict:
+    """Record a risk-control answer, so the next process start does not re-attempt it."""
+    previous = read_json(path, {})
+    strikes = int(previous.get("strikes") or 0) + 1
+    window = cooldown_window(strikes)
+    record = {"strikes": strikes, "code": code, "since": int(now), "until": int(now + window),
+              "window_seconds": window}
+    write_json(path, record)
+    return record
+
+
 def default_opener(request, timeout):
     return urllib.request.urlopen(request, timeout=timeout)
 
@@ -166,7 +204,8 @@ class Client:
     """
 
     def __init__(self, cookie: dict | None = None, sleep: float = DEFAULT_SLEEP,
-                 opener=None, sleeper=None, clock=time.time):
+                 opener=None, sleeper=None, clock=time.time,
+                 cooldown_path: str | None = None, respect_cooldown: bool = True):
         self.cookie = dict(cookie or {})
         if sleep < MIN_SLEEP:
             log(f"warning: sleep {sleep}s is below the {MIN_SLEEP}s floor, using {MIN_SLEEP}s")
@@ -177,6 +216,9 @@ class Client:
         self.opener = default_opener if opener is None else opener
         self.sleeper = time.sleep if sleeper is None else sleeper
         self.clock = clock
+        self.cooldown_path = cooldown_path
+        self.respect_cooldown = respect_cooldown
+        self.cooldown_blocked = 0
         self._keys: tuple[str, str] | None = None
         self.requests = 0
 
@@ -188,7 +230,24 @@ class Client:
             headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookie.items())
         return headers
 
+    def _record_cooldown(self, code) -> None:
+        """Remember a refusal so the next process start does not re-attempt it."""
+        if not self.cooldown_path:
+            return
+        record = note_risk(self.cooldown_path, code, self.clock())
+        log(f"cooldown recorded: holding back for {record['window_seconds']}s "
+            f"(strike {record['strikes']}) in {self.cooldown_path}")
+
     def _fetch(self, url: str, body: bytes | None = None):
+        if self.cooldown_path and self.respect_cooldown:
+            remaining, record = cooldown_remaining(self.cooldown_path, self.clock())
+            if remaining > 0:
+                self.cooldown_blocked += 1
+                raise RiskControl(
+                    f"holding off, nothing was sent: the platform answered code {record.get('code')} "
+                    f"{record.get('strikes')} time(s) and {remaining}s of the recorded cooldown still stands "
+                    f"({self.cooldown_path}). Retrying now widens it - see docs/api-notes.md, risk controls. "
+                    "Use --reset-cooldown once that wait has passed.")
         request = urllib.request.Request(url, data=body, headers=self.headers)
         self.sleeper(self.sleep)
         self.requests += 1
@@ -225,13 +284,16 @@ class Client:
             note = ERROR_NOTES.get(code, "")
             message = f"{path}: code {code} ({payload.get('message')}) {note}".strip()
             if code in RISK_CODES:
+                self._record_cooldown(code)
                 raise RiskControl(message + " - the IP or fingerprint is cooling down; retrying now widens it")
             raise FeedError(message)
         data = payload.get("data")
         if isinstance(data, dict) and data.get("v_voucher"):
+            self._record_cooldown("v_voucher")
             raise RiskControl(f"{path}: code 0 with a v_voucher challenge - treat it as a refusal, "
                               "not as an empty result")
         if payload.get("v_voucher"):
+            self._record_cooldown("v_voucher")
             raise RiskControl(f"{path}: code 0 with a v_voucher challenge - treat it as a refusal")
         return data
 
@@ -840,6 +902,15 @@ def cmd_status(args, client: Client, state: dict, config: dict) -> int:
     sends = state.get("sends", {})
     print(f"- comments sent today ({today()}): {sends.get(today(), 0)}; "
           f"budget left: {remaining_budget(state, config)}")
+    remaining, record = cooldown_remaining(args.cooldown_file, client.clock())
+    if remaining > 0:
+        print(f"- risk cooldown: {remaining}s still held back (code {record.get('code')}, "
+              f"strike {record.get('strikes')}) recorded in {args.cooldown_file}")
+    elif record:
+        print(f"- risk cooldown: clear (last record: code {record.get('code')}, "
+              f"{int(record.get('since') or 0)})")
+    else:
+        print("- risk cooldown: no refusal recorded")
     print("\n## Last events")
     for event in state.get("log", [])[-10:]:
         print(f"- {json.dumps(event, ensure_ascii=False)}")
@@ -857,6 +928,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("command", choices=sorted(COMMANDS))
     parser.add_argument("--state", default="bili-feed-state.json",
                         help="Interest/profile/log JSON (created on first write).")
+    parser.add_argument("--cooldown-file", default=None,
+                        help="Where a risk-control refusal is remembered across runs. Defaults to "
+                             "<--state>.cooldown, so the wait travels with the account it belongs to: "
+                             "one state file per account was already the rule, and a shared cooldown "
+                             "record would let one account's refusal block another. The first refusal "
+                             f"holds back {COOLDOWN_BASE_S}s, doubling up to {COOLDOWN_MAX_S}s.")
+    parser.add_argument("--reset-cooldown", action="store_true",
+                        help="Clear the recorded cooldown before running (use once the wait has passed "
+                             "and you want to try again).")
+    parser.add_argument("--ignore-cooldown", action="store_true",
+                        help="Send anyway while the recorded wait is open. Discouraged: the platform's "
+                             "risk answer is terminal, and a fresh attempt widens it.")
     parser.add_argument("--config", default=None, help="JSON config overriding the defaults.")
     parser.add_argument("--cookie-file", default=os.environ.get("BILI_COOKIE_FILE"))
     parser.add_argument("--sleep", type=float, default=DEFAULT_SLEEP)
@@ -895,8 +978,19 @@ def main(argv: list, opener=None, sleeper=None, clock=None) -> int:
     except FeedError as error:
         log(f"error: {error} (exit {error.exit_code})")
         return error.exit_code
+    if not args.cooldown_file:
+        # Travels with the account's state file. A bare working-tree default would collide between
+        # accounts and would be created by tests and library imports that never asked for it.
+        args.cooldown_file = f"{args.state}.cooldown"
+    if args.reset_cooldown and os.path.exists(args.cooldown_file):
+        write_json(args.cooldown_file, {})
+        log(f"cooldown record cleared in {args.cooldown_file}")
+        if args.ignore_cooldown:
+            log("note: --reset-cooldown already lifts the wait; --ignore-cooldown is redundant here")
     client = Client(cookie, sleep=args.sleep, opener=opener, sleeper=sleeper,
-                    clock=clock or time.time)
+                    clock=clock or time.time,
+                    cooldown_path=args.cooldown_file or None,
+                    respect_cooldown=not args.ignore_cooldown)
     try:
         before = state.get("identity")
         bind_identity(client, state, cookie, args.state)

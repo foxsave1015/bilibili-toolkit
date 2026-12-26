@@ -26,3 +26,13 @@ cookie-*.txt
 *.cookies.txt
 *.cookie.txt
 *.txt.refresh
+
+# Same class of accident, different payload: bili_feed.py writes `--state` (default
+# bili-feed-state.json) into the working tree, and that file carries the bound account mid, the seen /
+# watched / commented history and the learned interest profile. It is a behavioural dossier on one real
+# account, so publishing it leaks even though it holds no credential.
+bili-feed-state.json
+bili-feed-cooldown.json
+bili-feed-*.json
+bili-feed-state.json.cooldown
+*.cooldown

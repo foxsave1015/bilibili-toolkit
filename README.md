@@ -138,15 +138,15 @@ URLs contain a signed `auth_key`.
 
 ## Tests
 
-340 offline tests across six suites, no network and no account required.
+351 offline tests across six suites, no network and no account required.
 
 ```sh
-python -B tests/bili_offline_test.py      # 132 tests: reading, signing, classification, cookie safety, portability, gitignore guard
+python -B tests/bili_offline_test.py      # 133 tests: reading, signing, classification, cookie safety, portability, gitignore guard
 python -B tests/bili_write_offline_test.py  # 63 tests: refusals, pacing, redaction, read-back chain, folder shape, sign cross-check
 python -B tests/bili_login_offline_test.py  # 33 tests: header capture, two-layer status, no credential in output
 python -B tests/bili_live_offline_test.py   # 25 tests: 16-byte framing, zlib, id kinds, auth timing
 python -B tests/bili_post_offline_test.py   # 30 tests: the poster, its dry-run default and read-back
-python -B tests/bili_feed_offline_test.py   # 57 tests: scoring, seen-memory, caps, risk abort, read-back channels, paging, reflect, replies, live shape, account binding
+python -B tests/bili_feed_offline_test.py   # 67 tests: scoring, seen-memory, caps, risk abort, read-back channels, paging, reflect, replies, live shape, account binding, cross-run cooldown
 python -B scripts/count-checks.py     # measures the totals above; README must match
 python tests/bundle_check.py .
 ```

@@ -66,6 +66,7 @@ DM_SEND = ("/web_im/v1/web_im/send_msg", "dm")
 SIGN_UPDATE = ("/x/member/web/sign/update", "sign")
 ACCOUNT_READ = ("/x/member/web/account", "account")
 REPLY_READ = ("/x/v2/reply/main", "replies")
+SPACE_FEED = ("/x/polymer/web-dynamic/v1/feed/space", "space-feed")
 
 # Documented risk-control codes: one of these ends the whole run (api-notes.md §Risk controls 3).
 RISK_CODES = {-352: "risk control (may require a voucher that only redeems once)",
@@ -532,18 +533,43 @@ def cmd_dynamic(client: Client, cookie: dict, args, do_send: bool) -> int:
                               "so a non-zero code here is reported as a refusal with the server message")
 
 
+def read_back_dynamic_absent(client: Client, mid: str, dynamic_id: str) -> tuple[bool, str]:
+    """Confirm the dynamic left the account's own space feed.
+
+    Live measurement 2026-12-26 established this channel: the endpoint answers with a logged-in cookie
+    and no WBI signature, where an unauthenticated call needs WBI plus a risk-control parameter set
+    (docs/api-notes.md §用户空间动态). One page is enough for what this command does — the id under test
+    is the one `create` just returned, so it would head the feed — and the note states how many items
+    were read and whether more pages exist, because "absent from page 1" is only evidence when the item
+    could not be on page 2.
+    """
+    body = client.get(API, SPACE_FEED[0], {"host_mid": mid, "timezone_offset": -480,
+                                          "features": "itemOpusStyle"}, "space-feed")
+    data = body.get("data")
+    if not isinstance(data, dict):
+        return False, (f"space feed answered code {body.get('code')} with no data object - cannot tell "
+                       "absence from an empty or refused answer")
+    items = data.get("items") or []
+    ids = [str(item.get("id_str") or item.get("id") or "") for item in items]
+    if str(dynamic_id) in ids:
+        return False, (f"dynamic {dynamic_id} is STILL in your space feed "
+                       f"({len(ids)} item(s) on the page that was read)")
+    return True, (f"dynamic {dynamic_id} is absent from your space feed "
+                  f"({len(ids)} item(s) read, has_more={data.get('has_more')})")
+
+
 def cmd_del_dynamic(client: Client, cookie: dict, args, do_send: bool) -> int:
     cookie_field(cookie, "SESSDATA", do_send)
     csrf = cookie_field(cookie, "bili_jct", do_send)
+    mid = cookie.get("DedeUserID")
+    if do_send and not mid:
+        raise WriteError("cookie file has no DedeUserID, needed to read your own space feed back", EXIT_COOKIE)
     # api-notes §Delete/drafts/like: the legacy endpoint this bundle's own `create` pairs with.
-    # It carries csrf twice (csrf and csrf_token); `create` does the same, so the asymmetry is the
-    # server's, not ours to normalise.
+    # Measured idempotent: a repeat delete answers code 0 / data {} rather than 500404, so the code alone
+    # proves acceptance only - which is why the read-back below is not optional decoration.
     body = {"dynamic_id": str(args.dynamic_id), "csrf": csrf, "csrf_token": csrf}
-    note = ("no read-back is attempted: this bundle ships no way to list your own dynamics, and the space "
-            "feed endpoint is a documented risk-control trigger, so confirming removal would cost a risky "
-            "call. `code 0` is the server's answer, not a verified absence. 500404 says already deleted, "
-            "500406 that the dynamic is not yours.")
-    return perform(client, VC_API, DYNAMIC_REMOVE, body, args.operation, do_send, quiet_note=note)
+    return perform(client, VC_API, DYNAMIC_REMOVE, body, args.operation, do_send,
+                   verify=lambda: read_back_dynamic_absent(client, mid, args.dynamic_id))
 
 
 def cmd_dm(client: Client, cookie: dict, args, do_send: bool) -> int:

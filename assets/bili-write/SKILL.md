@@ -28,16 +28,21 @@ There is no retraction on that endpoint, so `--undo` is refused locally and the 
 
 `del-dynamic` takes `--dynamic-id <the id create printed>` and posts `dynamic_id`, `csrf`, `csrf_token` to
 the legacy `rm_dynamic` endpoint that this bundle's own `create` pairs with. `500406` means it is not your
-dynamic. **No read-back is attempted**: the bundle ships no way to list your own dynamics, and the
-space-feed endpoint is a documented risk-control trigger, so confirming removal would cost a risky request.
+dynamic.
 
-Measured live on 2026-12-26, and it changed what this tool is allowed to claim: deleting an own text dynamic
-returned `code 0` / `data: {}`, and a **second** delete of the same id returned `code 0` / `data: {}` again —
-not the documented `500404`. The endpoint is idempotent, so `code 0` cannot distinguish "just removed" from
-"already gone, or never existed", and calling it twice is not a confirmation either. Fetching
-`https://t.bilibili.com/<id>` with an authenticated cookie returned a ~4 KB SPA shell with no
-server-rendered verdict, so that is not evidence either. The honest status after a delete is **accepted, not
-verified** — check the app if it matters.
+It **is** read back, against your own space feed (`x/polymer/web-dynamic/v1/feed/space`). Measured live on
+2026-12-26: that endpoint answers a logged-in cookie without needing a WBI signature, which is what turns
+this delete from trusted into checked. The note reports how many items were read and whether more pages
+exist, because "absent from page 1" is only evidence when the item could not be sitting on page 2 — it is
+enough here, since the id under test is the one `create` just returned.
+
+Two further things that measurement settled, both written into the tool rather than left in a comment:
+
+- `rm_dynamic` is **idempotent**. A repeat delete of the same id answers `code 0` / `data: {}`, not the
+  documented `500404`. So `code 0` proves acceptance only, and calling the endpoint twice is not a
+  confirmation of anything.
+- Fetching `https://t.bilibili.com/<id>` with an authenticated cookie returns a ~4 KB SPA shell with no
+  server-rendered verdict. It is not evidence; do not reach for it as a check.
 
 ### Cleaning up after a live test is only partly possible
 
@@ -48,7 +53,7 @@ Plan for this before you write to a real account, because the gap is asymmetric:
 | `comment` / `reply` | yes — `del-comment` (added here) |
 | `like`, `like-comment`, `fav` | yes — `--undo` on the same endpoint |
 | `sign` | yes — set it back; the docs say the change enters a review queue, so it may not apply instantly |
-| `del-dynamic` | the deletion itself is final, but it is how you remove a test `dynamic` |
+| `dynamic` → `del-dynamic` | yes — and the removal is verified against your own space feed |
 | `coin` | **no** — there is no un-coin endpoint; coins spent are spent |
 | `dm` | **almost never** — recall is `msg_type=5` carrying the target's `msg_key`, and the documented window is **120 seconds**; and `docs/api-notes.md` §7 records that the session endpoint still returns recalled bodies (`msg_status=1`), so recall is not a cleanup mechanism |
 
